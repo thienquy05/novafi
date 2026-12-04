@@ -310,7 +310,7 @@ export default function SubscriptionsPage() {
   });
 
   return (
-    <StaggerReveal className="p-4 md:p-8 max-w-3xl mx-auto space-y-6 pb-24 md:pb-8">
+    <StaggerReveal className="page-shell max-w-3xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       <PageHeader
         icon={RefreshCw}

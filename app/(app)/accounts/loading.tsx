@@ -2,7 +2,7 @@ import { AccountsSkeleton } from '@/components/ui/Skeleton';
 
 export default function Loading() {
   return (
-    <div className="p-4 md:p-8 max-w-4xl mx-auto space-y-5 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <AccountsSkeleton />
     </div>
   );

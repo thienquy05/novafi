@@ -79,7 +79,7 @@ export function PlanningSkeleton() {
 
 export function DashboardSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 pb-28 md:pb-8">
+    <div className="page-shell max-w-7xl space-y-6 sm:space-y-8">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="space-y-2">
@@ -114,7 +114,7 @@ export function DashboardSkeleton() {
 
 export function SettingsSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-6 pb-24 md:pb-8">
+    <div className="page-shell max-w-3xl space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between">
         <div className="space-y-2">
           <Skeleton className="h-9 w-36 rounded-2xl" />
@@ -132,7 +132,7 @@ export function SettingsSkeleton() {
 
 export function ReportsSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between">
         <Skeleton className="h-9 w-40 rounded-2xl" />
         <Skeleton className="h-10 w-28 rounded-2xl" />
@@ -151,7 +151,7 @@ export function ReportsSkeleton() {
 
 export function PaychecksSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-4xl mx-auto space-y-5 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between">
         <Skeleton className="h-9 w-40 rounded-2xl" />
         <Skeleton className="h-10 w-36 rounded-2xl" />
@@ -168,7 +168,7 @@ export function PaychecksSkeleton() {
 
 export function InvestmentsSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-5 pb-28 md:pb-8">
+    <div className="page-shell max-w-3xl space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between">
         <Skeleton className="h-9 w-48 rounded-2xl" />
         <Skeleton className="h-10 w-36 rounded-2xl" />
@@ -186,7 +186,7 @@ export function InvestmentsSkeleton() {
 
 export function FundingSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-5 pb-28 md:pb-8">
+    <div className="page-shell max-w-4xl space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between">
         <Skeleton className="h-9 w-44 rounded-2xl" />
         <Skeleton className="h-10 w-32 rounded-2xl" />
@@ -203,7 +203,7 @@ export function FundingSkeleton() {
 
 export function SavingsSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-4xl mx-auto space-y-5 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between">
         <Skeleton className="h-9 w-36 rounded-2xl" />
         <Skeleton className="h-10 w-32 rounded-2xl" />

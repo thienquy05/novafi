@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { NovaTip } from '@/components/NovaTip';
 import { LoadError } from '@/components/ui/LoadError';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { FitText } from '@/components/ui/FitText';
 import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { Collapsible } from '@/components/ui/Collapsible';
@@ -494,7 +495,7 @@ export default function PlanningPage() {
   );
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-5 sm:space-y-7 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       {/* Header */}
       <PageHeader
@@ -590,14 +591,7 @@ export default function PlanningPage() {
             )}
 
             {budgets.length === 0 ? (
-              <Card className="text-center py-12 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-                <div className="w-14 h-14 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-                  <Target className="w-7 h-7 text-slate-400 dark:text-slate-500" />
-                </div>
-                <p className="text-slate-900 dark:text-slate-100 font-bold text-base mb-1">{t('planning.noBudgetsYet')}</p>
-                <p className="text-slate-500 dark:text-slate-400 font-medium text-sm mb-5">{t('planning.noBudgetsBody')}</p>
-                <Button onClick={openAddBudget} className="shadow-sm">{t('planning.setBudget')}</Button>
-              </Card>
+              <EmptyState icon={Target} title={t('planning.noBudgetsYet')} body={t('planning.noBudgetsBody')} action={<Button onClick={openAddBudget} className="shadow-sm">{t('planning.setBudget')}</Button>} size="sm" />
             ) : (
               <Reorder.Group axis="y" values={budgets} onReorder={handleBudgetReorder} className="space-y-3 list-none">
                 {budgets.map((budget) => {
@@ -670,16 +664,7 @@ export default function PlanningPage() {
             </div>
 
             {goals.length === 0 ? (
-              <Card className="text-center py-12 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-                <div className="w-14 h-14 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-                  <PiggyBank className="w-7 h-7 text-slate-400 dark:text-slate-500" />
-                </div>
-                <p className="text-slate-900 dark:text-slate-100 font-bold text-base mb-1">{t('planning.noGoalsYet')}</p>
-                <p className="text-slate-500 dark:text-slate-400 font-medium text-sm mb-5">
-                  {t('planning.noGoalsBody')}
-                </p>
-                <Button onClick={openAddGoal} className="shadow-sm">{t('planning.addFirstGoal')}</Button>
-              </Card>
+              <EmptyState icon={PiggyBank} title={t('planning.noGoalsYet')} body={t('planning.noGoalsBody')} action={<Button onClick={openAddGoal} className="shadow-sm">{t('planning.addFirstGoal')}</Button>} size="sm" />
             ) : (
               <Reorder.Group axis="y" values={goals} onReorder={handleGoalReorder} className="space-y-3 list-none">
                 {goals.map((goal) => {

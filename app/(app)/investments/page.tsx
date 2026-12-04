@@ -152,13 +152,13 @@ export default function InvestmentsPage() {
   }
 
   if (loading) return <InvestmentsSkeleton />;
-  if (error && accounts.length === 0) return <div className="p-4 md:p-8 max-w-3xl mx-auto"><LoadError onRetry={() => { setLoading(true); load(true); }} /></div>;
+  if (error && accounts.length === 0) return <div className="page-shell max-w-3xl"><LoadError onRetry={() => { setLoading(true); load(true); }} /></div>;
 
   const gainPositive = stats.gain >= 0;
   const gainColor = gainPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
 
   return (
-    <StaggerReveal className="p-4 md:p-8 max-w-3xl mx-auto space-y-6 pb-24 md:pb-8">
+    <StaggerReveal className="page-shell max-w-3xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       <PageHeader
         icon={TrendingUp}

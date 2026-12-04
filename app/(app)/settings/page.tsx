@@ -368,7 +368,7 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto pb-24 md:pb-8">
+    <div className="page-shell max-w-3xl">
       <PageHeader
         icon={SlidersHorizontal}
         tone="default"
@@ -906,7 +906,7 @@ export default function SettingsPage() {
                     onChange={(e) => setNewExpCat(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExpCat(); } }}
                   />
-                  <button onClick={addExpCat} className="h-9 px-3 rounded-xl bg-indigo-600 text-white">
+                  <button onClick={addExpCat} aria-label={t('common.add')} className="hit-area h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
                     <Plus className="w-4 h-4" />
                   </button>
                 </div>
@@ -1062,7 +1062,7 @@ export default function SettingsPage() {
                 onChange={(e) => setNewContactName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addContact(); } }}
               />
-              <button onClick={addContact} disabled={addingContact || !newContactName.trim()} className="h-9 px-3 rounded-xl bg-indigo-600 text-white disabled:opacity-40 flex items-center gap-1.5 text-sm font-bold">
+              <button onClick={addContact} disabled={addingContact || !newContactName.trim()} aria-label={t('settings.addContactBtn')} className="hit-area h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 flex items-center gap-1.5 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
                 <UserPlus className="w-4 h-4" /><span className="hidden sm:inline">{t('settings.addContactBtn')}</span>
               </button>
             </div>

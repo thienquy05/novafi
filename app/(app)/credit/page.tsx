@@ -9,7 +9,9 @@ import {
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PullToRefresh } from '@/components/PullToRefresh';
 import { Card, CardIcon } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
+import { LoadError } from '@/components/ui/LoadError';
 import { Input } from '@/components/ui/Input';
 import { FitText } from '@/components/ui/FitText';
 import { AccountsSkeleton } from '@/components/ui/Skeleton';
@@ -158,7 +160,7 @@ export default function CreditPage() {
   const overOrLimit = report.cardsOverTarget;
 
   return (
-    <StaggerReveal className="p-4 md:p-8 max-w-4xl mx-auto space-y-6 sm:space-y-7 pb-24 md:pb-8">
+    <StaggerReveal className="page-shell max-w-4xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       <PageHeader
         icon={CreditCard}
@@ -170,22 +172,9 @@ export default function CreditPage() {
       {loading ? (
         <AccountsSkeleton />
       ) : error ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="w-14 h-14 rounded-full bg-rose-50 dark:bg-rose-900/30 flex items-center justify-center mb-4">
-            <AlertCircle className="w-7 h-7 text-rose-400" />
-          </div>
-          <p className="text-slate-700 dark:text-slate-300 font-bold text-base mb-1">{t('credit.loadError')}</p>
-          <Button variant="secondary" onClick={() => load(true)} className="mt-4">{t('credit.tryAgain')}</Button>
-        </div>
+        <LoadError title={t('credit.loadError')} body="" onRetry={() => load(true)} />
       ) : !hasCards ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-            <CreditCard className="w-8 h-8 text-slate-400 dark:text-slate-500" />
-          </div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">{t('credit.emptyTitle')}</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium mb-6 max-w-sm mx-auto">{t('credit.emptyDesc')}</p>
-          <Link href="/accounts"><Button className="shadow-sm">{t('credit.goToAccounts')}</Button></Link>
-        </Card>
+        <EmptyState icon={CreditCard} title={t('credit.emptyTitle')} body={t('credit.emptyDesc')} action={<Link href="/accounts"><Button className="shadow-sm">{t('credit.goToAccounts')}</Button></Link>} />
       ) : (
         <>
           {/* ── Overall utilization hero ─────────────────────────────────── */}

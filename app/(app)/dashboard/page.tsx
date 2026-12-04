@@ -973,7 +973,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   ];
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto pb-28 md:pb-8">
+    <div className="page-shell max-w-7xl">
       {/* Server-rendered page: re-pull on tab focus + every 60s so a dashboard
           left open stays live like every client page. */}
       <AutoRefreshOnFocus />

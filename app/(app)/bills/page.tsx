@@ -1,9 +1,11 @@
 'use client';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Plus, Calendar, CheckCircle2, Circle, AlarmClock, Pencil, AlertCircle, Banknote, Users, UserPlus, HandCoins, Check, Trash2, ChevronDown, Gauge } from 'lucide-react';
+import { Plus, Calendar, CheckCircle2, Circle, AlarmClock, Pencil, Banknote, Users, UserPlus, HandCoins, Check, Trash2, ChevronDown, Gauge } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
+import { LoadError } from '@/components/ui/LoadError';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
@@ -826,7 +828,7 @@ export default function BillsPage() {
   const billOver = billComputed.over;
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-5 sm:space-y-7 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
 
       <PageHeader
@@ -876,19 +878,9 @@ export default function BillsPage() {
       {loading ? (
         <BillsSkeleton />
       ) : error ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="w-14 h-14 rounded-full bg-rose-50 dark:bg-rose-900/30 flex items-center justify-center mb-4"><AlertCircle className="w-7 h-7 text-rose-400" /></div>
-          <p className="text-slate-700 dark:text-slate-300 font-bold text-base mb-1">Couldn&apos;t load bills</p>
-          <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">Check your connection and try again.</p>
-          <Button variant="secondary" onClick={() => load(true)}>Try Again</Button>
-        </div>
+        <LoadError title={t('bills.loadError')} onRetry={() => load(true)} />
       ) : bills.length === 0 ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60"><Calendar className="w-8 h-8 text-slate-400 dark:text-slate-500" /></div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">No bills added yet</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium text-sm mb-6">Add your first recurring bill to start tracking.</p>
-          <Button onClick={openAdd} className="shadow-sm">Add Your First Bill</Button>
-        </Card>
+        <EmptyState icon={Calendar} title={t('bills.emptyTitle')} body={t('bills.emptyBody')} action={<Button onClick={openAdd} className="shadow-sm">{t('bills.addFirst')}</Button>} />
       ) : (
         <div className="space-y-5">
           {/* Cashflow Calendar */}

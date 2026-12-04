@@ -7,6 +7,7 @@ import { FitText } from '@/components/ui/FitText';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -1110,7 +1111,7 @@ export default function FundingPage() {
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-4xl mx-auto space-y-6 sm:space-y-7 pb-24 md:pb-8">
+    <div className="page-shell max-w-4xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
 
       <PageHeader
@@ -1134,22 +1135,9 @@ export default function FundingPage() {
       ) : error ? (
         <LoadError title={t('funding.loadError')} onRetry={() => load(true)} />
       ) : !hasAccounts ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-            <Wallet className="w-8 h-8 text-slate-400 dark:text-slate-500" />
-          </div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">{t('funding.noAccountsTitle')}</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium max-w-sm mx-auto">{t('funding.noAccountsDesc')}</p>
-        </Card>
+        <EmptyState icon={Wallet} title={t('funding.noAccountsTitle')} body={t('funding.noAccountsDesc')} />
       ) : fundings.length === 0 ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-            <CircleDollarSign className="w-8 h-8 text-slate-400 dark:text-slate-500" />
-          </div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">{t('funding.emptyTitle')}</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium mb-6 max-w-sm mx-auto">{t('funding.emptyDesc')}</p>
-          <Button onClick={openNew} className="shadow-sm"><Plus className="w-5 h-5" />{t('funding.newPool')}</Button>
-        </Card>
+        <EmptyState icon={CircleDollarSign} title={t('funding.emptyTitle')} body={t('funding.emptyDesc')} action={<Button onClick={openNew} className="shadow-sm"><Plus className="w-5 h-5" />{t('funding.newPool')}</Button>} />
       ) : (
         <div className="space-y-4">
           {/* "You're Owed" summary banner — shown when any Group Tab has outstanding amounts */}

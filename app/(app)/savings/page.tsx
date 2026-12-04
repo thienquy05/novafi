@@ -6,7 +6,9 @@ import { NovaTip } from '@/components/NovaTip';
 import { PullToRefresh } from '@/components/PullToRefresh';
 import { LoadError } from '@/components/ui/LoadError';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
+import Link from 'next/link';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
@@ -322,10 +324,10 @@ export default function SavingsPage() {
   }
 
   if (loading) return <SavingsSkeleton />;
-  if (error && allAccounts.length === 0) return <div className="p-4 md:p-8 max-w-5xl mx-auto"><LoadError onRetry={() => { setLoading(true); load(true); }} /></div>;
+  if (error && allAccounts.length === 0) return <div className="page-shell max-w-5xl"><LoadError onRetry={() => { setLoading(true); load(true); }} /></div>;
 
   return (
-    <StaggerReveal className="p-4 md:p-8 max-w-5xl mx-auto space-y-6 sm:space-y-8 pb-24 md:pb-8">
+    <StaggerReveal className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       <PageHeader
         icon={PiggyBank}
@@ -354,16 +356,7 @@ export default function SavingsPage() {
       <NovaTip page="savings" />
 
       {accounts.length === 0 ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-            <PiggyBank className="w-8 h-8 text-slate-400 dark:text-slate-500" />
-          </div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">{t('savings.noAccountsYet')}</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium mb-6">{t('savings.emptyDesc')}</p>
-          <a href="/accounts" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition-colors">
-            {t('savings.goToAccounts')}
-          </a>
-        </Card>
+        <EmptyState icon={PiggyBank} title={t('savings.noAccountsYet')} body={t('savings.emptyDesc')} action={<Link href="/accounts"><Button className="shadow-sm">{t('savings.goToAccounts')}</Button></Link>} />
       ) : (
         <>
           {/* Savings accounts summary */}
@@ -407,7 +400,7 @@ export default function SavingsPage() {
                   const remaining = g.targetAmount - current;
                   const negative = current < 0;
                   return (
-                    <Card key={g.id} className="hover:shadow-md transition-all">
+                    <Card key={g.id}>
                       <div className="flex items-start justify-between mb-4">
                         <div>
                           <p className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -477,9 +470,7 @@ export default function SavingsPage() {
           <div className="space-y-4">
             <h2 className="text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider px-1">{t('savings.transactionHistory')}</h2>
             {savingsTx.length === 0 ? (
-              <Card className="text-center py-12 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-                <p className="text-slate-500 dark:text-slate-400 font-bold">{t('savings.noTransactionsYet')}</p>
-              </Card>
+              <EmptyState title={t('savings.noTransactionsYet')} size="sm" />
             ) : (
               <>
               {/* Summary strip: total in / out / net across the filtered history. */}

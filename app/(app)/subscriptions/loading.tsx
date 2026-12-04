@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 // itself while its first load is in flight.
 export function SubscriptionsSkeleton() {
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-6 pb-24 md:pb-8">
+    <div className="page-shell max-w-3xl space-y-6 sm:space-y-8">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3 sm:gap-4">
           <Skeleton className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl shrink-0" />

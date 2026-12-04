@@ -7,6 +7,7 @@ import { PullToRefresh } from '@/components/PullToRefresh';
 import { LoadError } from '@/components/ui/LoadError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -196,7 +197,7 @@ export default function PaychecksPage() {
   const accountName = (id: string) => accountMap[id] ?? '';
 
   return (
-    <StaggerReveal className="p-4 md:p-8 max-w-5xl mx-auto space-y-6 sm:space-y-8 pb-24 md:pb-8">
+    <StaggerReveal className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       <PageHeader
         icon={DollarSign}
@@ -235,14 +236,7 @@ export default function PaychecksPage() {
       ) : error && paychecks.length === 0 ? (
         <LoadError onRetry={() => { setLoading(true); load(true); }} />
       ) : paychecks.length === 0 ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-            <DollarSign className="w-8 h-8 text-slate-400 dark:text-slate-500" />
-          </div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">{t('paychecks.emptyTitle')}</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium mb-6">{t('paychecks.emptyBody')}</p>
-          <Button onClick={() => setOpen(true)} className="shadow-sm">{t('paychecks.logPaycheck')}</Button>
-        </Card>
+        <EmptyState icon={DollarSign} title={t('paychecks.emptyTitle')} body={t('paychecks.emptyBody')} action={<Button onClick={() => setOpen(true)} className="shadow-sm">{t('paychecks.logPaycheck')}</Button>} />
       ) : (
         <div className="space-y-4">
           {paychecks.slice(0, visibleCount).map((p) => (

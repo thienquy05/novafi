@@ -111,6 +111,17 @@
 }
 
 @layer utilities {
+  /* The frame every section page sits in: same gutters everywhere, centred,
+     and on phones enough bottom room that the last row can scroll clear of the
+     floating nav AND the Nova bubble above it. Each page still picks its own
+     max-w-* (content width differs on purpose) and its section gap. */
+  .page-shell {
+    margin-inline: auto;
+    padding: 1rem 1rem calc(var(--mnav-float) + 4.75rem);
+  }
+  @media (min-width: 768px) {
+    .page-shell { padding: 2rem; }
+  }
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 24px);
   }

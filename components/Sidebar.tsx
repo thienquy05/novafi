@@ -151,7 +151,6 @@ export function Sidebar() {
   const path = usePathname();
   const badges = useBadges();
   const { t } = useTranslation();
-  const [hovered, setHovered] = useState<string | null>(null);
 
   const renderLink = ({ href, labelKey, icon: Icon, badgeKey }: NavItem) => {
     const active = path === href || path.startsWith(href + '/');
@@ -160,24 +159,16 @@ export function Sidebar() {
       <Link
         key={href}
         href={href}
-        onMouseEnter={() => setHovered(href)}
+        aria-current={active ? 'page' : undefined}
         className={cn(
-          'relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors duration-150 group overflow-hidden tap-highlight-none select-none',
+          'relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors duration-150 group overflow-hidden tap-highlight-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60',
           active
             ? 'text-indigo-600 dark:text-indigo-400'
-            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            // Plain background fade on hover (the old pill that glided between
+            // items drew the eye away from the active page).
+            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
         )}
       >
-        {/* Gliding hover pill — floats to whichever non-active item the pointer
-            is over, sitting under the active indigo pill. */}
-        {hovered === href && !active && (
-          <motion.div
-            layoutId="sidebar-hover"
-            className="absolute inset-0 bg-slate-100 dark:bg-slate-800/70 rounded-xl"
-            initial={false}
-            transition={{ type: 'spring', bounce: 0.2, duration: 0.4 }}
-          />
-        )}
         {active && (
           <motion.div
             layoutId="sidebar-active"
@@ -196,10 +187,11 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="hidden md:flex flex-col w-64 h-[calc(100vh-1.5rem)] sticky top-3 m-3 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/50 rounded-3xl shadow-xl shadow-slate-300/30 dark:shadow-black/40 px-4 py-6 shrink-0 z-50">
-      {/* Logo */}
-      <div className="flex items-center gap-3 px-2 mb-5">
-        <div className="relative">
+    <aside className="hidden md:flex flex-col w-64 h-[calc(100vh-1.5rem)] sticky top-3 m-3 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/50 rounded-3xl shadow-lg shadow-slate-300/25 dark:shadow-black/40 px-4 py-6 shrink-0 z-50">
+      {/* Logo — brand on its own row so the tagline never wraps around the
+          utility buttons; those sit on a quiet row underneath. */}
+      <div className="flex items-center gap-3 px-2">
+        <div className="relative shrink-0">
           <div className="absolute inset-0 bg-indigo-500 rounded-xl blur opacity-30" />
           <LogoMark className="relative w-10 h-10 rounded-xl shadow-lg" />
         </div>
@@ -207,11 +199,11 @@ export function Sidebar() {
           <p className="text-slate-900 dark:text-white font-bold text-lg tracking-tight leading-none">Nova<span className="text-gradient">Fi</span></p>
           <p className="text-slate-500 dark:text-slate-400 text-xs font-medium mt-1">{t('nav.wealthManagement')}</p>
         </div>
-        <div className="ml-auto flex items-center gap-1 shrink-0">
-          <MoneyFlowButton />
-          <NotificationBell />
-          <ThemeToggle className="shrink-0 w-9 h-9" />
-        </div>
+      </div>
+      <div className="flex items-center gap-1 px-1 mt-3 mb-4">
+        <MoneyFlowButton />
+        <NotificationBell />
+        <ThemeToggle className="shrink-0 w-9 h-9 ml-auto" />
       </div>
 
       {/* Primary action */}
@@ -220,7 +212,7 @@ export function Sidebar() {
       </div>
 
       {/* Grouped nav — scrolls only if the viewport is too short to fit everything */}
-      <nav className="flex flex-col flex-1 overflow-y-auto hide-scrollbar -mx-1 px-1" onMouseLeave={() => setHovered(null)}>
+      <nav className="flex flex-col flex-1 overflow-y-auto hide-scrollbar -mx-1 px-1">
         {NAV_GROUPS.map((group) => (
           <div key={group.labelKey} className="mb-2">
             <p className="px-3 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{t(group.labelKey)}</p>
@@ -353,8 +345,9 @@ export function MobileNav() {
       <Link
         key={href}
         href={href}
+        aria-current={active ? 'page' : undefined}
         className={cn(
-          'relative flex flex-col items-center gap-1 p-2 rounded-xl transition-colors duration-150 min-w-[56px] min-h-[52px] justify-center tap-highlight-none select-none',
+          'relative flex flex-col items-center gap-1 p-2 rounded-xl transition-colors duration-150 min-w-[56px] min-h-[52px] justify-center tap-highlight-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60',
           active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'
         )}
       >
