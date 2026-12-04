@@ -83,8 +83,8 @@ export function PWA() {
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: 80, opacity: 0 }}
         transition={{ type: 'spring', bounce: 0.18, duration: 0.45 }}
-        // Sits above the mobile bottom nav (which is ~64px + safe area).
-        className="fixed left-3 right-3 bottom-[84px] md:left-auto md:right-6 md:bottom-6 md:w-96 z-[60]"
+        // Sits above the mobile bottom nav and its raised "+" (--mnav-float, globals.css).
+        className="fixed left-3 right-3 bottom-[var(--mnav-float)] md:left-auto md:right-6 md:bottom-6 md:w-96 z-[60]"
       >
         <div className="flex items-start gap-3 rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 shadow-[0_20px_60px_rgba(15,23,42,0.18)] p-4">
           <div className="shrink-0 w-11 h-11 rounded-xl overflow-hidden shadow-sm">

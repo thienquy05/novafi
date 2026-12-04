@@ -87,13 +87,17 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
   const active = !isEmpty && activeIdx !== null ? cleanData[activeIdx] : null;
 
   return (
-    <div className="flex flex-col md:flex-row items-center gap-8 w-full">
+    // Side-by-side only when the CARD is wide (container query, not viewport):
+    // in the half-width dashboard slot the legend sits under the donut so
+    // category names get the full width instead of collapsing to "B…".
+    <div className="@container w-full">
+    <div className="flex flex-col @xl:flex-row items-center gap-6 @xl:gap-8 w-full">
       <div
-        className="w-full md:w-56 h-56 relative"
+        className="w-full @xl:w-56 h-56 relative shrink-0"
         role="img"
         aria-label={isEmpty ? t('charts.noExpenseData') : `${t('charts.total')}: ${formatCurrency(categoryTotal)}`}
       >
-        {!ready ? <div className="w-full h-full rounded-full bg-slate-100 dark:bg-slate-700 animate-pulse" /> : <ResponsiveContainer width="100%" height="100%">
+        {!ready ? <div className="w-full h-full rounded-full shimmer" /> : <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
               data={displayData}
@@ -161,7 +165,7 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
                   className="w-3 h-3 rounded-full shrink-0"
                   style={{ backgroundColor: CATEGORY_COLORS[entry.name] ?? DEFAULT_COLOR }}
                 />
-                <span className="text-sm font-bold text-slate-700 dark:text-slate-300 flex-1 truncate">{tCategory(entry.name)}</span>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-300 flex-1 min-w-0 wrap-anywhere">{tCategory(entry.name)}</span>
                 <span className="text-xs text-slate-400 dark:text-slate-500 font-bold bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-md">{pct.toFixed(0)}%</span>
                 <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 min-w-20 shrink-0 text-right whitespace-nowrap tabular-nums">{formatCurrency(entry.value)}</span>
               </Link>
@@ -170,6 +174,7 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
           })
         )}
       </div>
+    </div>
     </div>
   );
 }
@@ -193,7 +198,7 @@ export function MonthlyBarChart({ data }: { data: MonthlyData[] }) {
   return (
     <>
     <figure className={`h-64 w-full mt-4 ${data.some((d) => d.key) ? 'cursor-pointer' : ''}`} role="img" aria-label={`${t('dashboard.cashFlow')}: ${t('common.income')} vs ${t('common.expenses')}`}>
-      {!ready ? <div className="w-full h-full rounded-2xl bg-slate-100 dark:bg-slate-700 animate-pulse" /> : <ResponsiveContainer width="100%" height="100%">
+      {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} barGap={6} onClick={(state) => openMonth(state?.activeTooltipIndex)}>
           <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
           <XAxis
@@ -272,7 +277,7 @@ export function BudgetVsActualChart({ data }: { data: BudgetData[] }) {
       role="img"
       aria-label={t('dashboard.budgetProgress')}
     >
-      {!ready ? <div className="w-full h-full rounded-2xl bg-slate-100 dark:bg-slate-700 animate-pulse" /> : (
+      {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : (
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 12, left: 0, bottom: 0 }} barGap={2} barCategoryGap={12}>
             <CartesianGrid strokeDasharray="3 3" stroke={c.grid} horizontal={false} />
@@ -430,7 +435,7 @@ export function NetWorthTrendChart({ data, projection, assumption }: { data: Net
         role="img"
         aria-label={`${t('dashboard.netWorthTrend')}: ${formatCurrency(latest)}${hasProjection ? ` · ${t('charts.projected')} ${projection![projection!.length - 1].label}: ${formatCurrency(projection![projection!.length - 1].projected)}` : ''}`}
       >
-        {!ready ? <div className="w-full h-full rounded-2xl bg-slate-100 dark:bg-slate-700 animate-pulse" /> : <ResponsiveContainer width="100%" height="100%">
+        {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={chartData} margin={{ top: 8, right: 10, left: -10, bottom: 0 }}>
             <defs>
               <linearGradient id="nwPositive" x1="0" y1="0" x2="0" y2="1">

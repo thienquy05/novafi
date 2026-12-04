@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { NovaTip } from '@/components/NovaTip';
 import { LoadError } from '@/components/ui/LoadError';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { FitText } from '@/components/ui/FitText';
 import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { Collapsible } from '@/components/ui/Collapsible';
@@ -494,7 +495,7 @@ export default function PlanningPage() {
   );
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-5 sm:space-y-7 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       {/* Header */}
       <PageHeader
@@ -510,16 +511,16 @@ export default function PlanningPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card className="min-w-0 p-4 sm:p-5">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.budgetedPerMonth')}</p>
-          <FitText maxSize={20} minSize={12} className={`font-extrabold text-slate-900 dark:text-slate-100 mt-1.5 tracking-tight`}>{formatCurrency(totalBudgeted)}</FitText>
+          <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold text-slate-900 dark:text-slate-100 mt-1.5 tracking-tight`}>{formatCurrency(totalBudgeted)}</FitText>
         </Card>
         <Card className="min-w-0 p-4 sm:p-5">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.spent')}</p>
-          <FitText maxSize={20} minSize={12} className={`font-extrabold mt-1.5 tracking-tight ${totalSpent > totalBudgeted ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'}`}>{formatCurrency(totalSpent)}</FitText>
+          <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold mt-1.5 tracking-tight ${totalSpent > totalBudgeted ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'}`}>{formatCurrency(totalSpent)}</FitText>
         </Card>
         <Card className="min-w-0 p-4 sm:p-5 border-emerald-100 dark:border-emerald-800/50">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.goalsSaved')}</p>
-          <FitText maxSize={20} minSize={12} className={`font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tracking-tight`}>{formatCurrency(totalGoalSaved)}</FitText>
-          <p className="text-xs font-bold text-slate-400 dark:text-slate-500 mt-0.5 [overflow-wrap:anywhere]">of {formatCurrency(totalGoalTarget)}</p>
+          <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tracking-tight`}>{formatCurrency(totalGoalSaved)}</FitText>
+          <p className="text-xs font-bold text-slate-400 dark:text-slate-500 mt-0.5 [overflow-wrap:anywhere]">{loading ? '\u00a0' : t('planning.ofTarget', { amount: formatCurrency(totalGoalTarget) })}</p>
         </Card>
         <Card className={`p-4 sm:p-5 ${overBudgetCount > 0 ? 'border-rose-100 dark:border-rose-800/50' : ''}`}>
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.overBudget')}</p>
@@ -590,14 +591,7 @@ export default function PlanningPage() {
             )}
 
             {budgets.length === 0 ? (
-              <Card className="text-center py-12 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-                <div className="w-14 h-14 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-                  <Target className="w-7 h-7 text-slate-400 dark:text-slate-500" />
-                </div>
-                <p className="text-slate-900 dark:text-slate-100 font-bold text-base mb-1">{t('planning.noBudgetsYet')}</p>
-                <p className="text-slate-500 dark:text-slate-400 font-medium text-sm mb-5">{t('planning.noBudgetsBody')}</p>
-                <Button onClick={openAddBudget} className="shadow-sm">{t('planning.setBudget')}</Button>
-              </Card>
+              <EmptyState icon={Target} title={t('planning.noBudgetsYet')} body={t('planning.noBudgetsBody')} action={<Button onClick={openAddBudget} className="shadow-sm">{t('planning.setBudget')}</Button>} size="sm" />
             ) : (
               <Reorder.Group axis="y" values={budgets} onReorder={handleBudgetReorder} className="space-y-3 list-none">
                 {budgets.map((budget) => {
@@ -670,16 +664,7 @@ export default function PlanningPage() {
             </div>
 
             {goals.length === 0 ? (
-              <Card className="text-center py-12 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-                <div className="w-14 h-14 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-                  <PiggyBank className="w-7 h-7 text-slate-400 dark:text-slate-500" />
-                </div>
-                <p className="text-slate-900 dark:text-slate-100 font-bold text-base mb-1">{t('planning.noGoalsYet')}</p>
-                <p className="text-slate-500 dark:text-slate-400 font-medium text-sm mb-5">
-                  {t('planning.noGoalsBody')}
-                </p>
-                <Button onClick={openAddGoal} className="shadow-sm">{t('planning.addFirstGoal')}</Button>
-              </Card>
+              <EmptyState icon={PiggyBank} title={t('planning.noGoalsYet')} body={t('planning.noGoalsBody')} action={<Button onClick={openAddGoal} className="shadow-sm">{t('planning.addFirstGoal')}</Button>} size="sm" />
             ) : (
               <Reorder.Group axis="y" values={goals} onReorder={handleGoalReorder} className="space-y-3 list-none">
                 {goals.map((goal) => {

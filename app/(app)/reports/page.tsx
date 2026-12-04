@@ -235,7 +235,7 @@ export default function ReportsPage() {
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-5 sm:space-y-7 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
       <PageHeader
         icon={BarChart3}
@@ -243,25 +243,27 @@ export default function ReportsPage() {
         title={t('reports.title')}
         subtitle={t('reports.subtitle')}
         action={
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <div className="flex bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
+          // One compact toolbar row (year · export · refresh), all 44px tall.
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shadow-sm">
               {years.map((y) => (
                 <button
                   key={y}
                   onClick={() => setSelectedYear(y)}
-                  className={`px-4 py-2.5 text-sm font-bold transition-all duration-200 ${selectedYear === y ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'}`}
+                  aria-pressed={selectedYear === y}
+                  className={`px-4 h-full text-sm font-bold transition-colors duration-150 ${selectedYear === y ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'}`}
                 >
                   {y}
                 </button>
               ))}
             </div>
-            <Button variant="secondary" onClick={handleExportCsv} disabled={noData} className="shadow-sm" title={t('reports.exportCsv')}>
+            <Button variant="secondary" onClick={handleExportCsv} disabled={noData} className="h-11 px-3.5 sm:px-4" title={t('reports.exportCsv')} aria-label={t('reports.exportCsv')}>
               <Download className="w-4 h-4" /><span className="hidden sm:inline">CSV</span>
             </Button>
-            <Button variant="secondary" onClick={handleExportPdf} disabled={noData} className="shadow-sm" title={t('reports.exportPdf')}>
+            <Button variant="secondary" onClick={handleExportPdf} disabled={noData} className="h-11 px-3.5 sm:px-4" title={t('reports.exportPdf')} aria-label={t('reports.exportPdf')}>
               <Printer className="w-4 h-4" /><span className="hidden sm:inline">PDF</span>
             </Button>
-            <Button variant="secondary" onClick={() => load(true)} className="shadow-sm" title={t('common.refresh')}>
+            <Button variant="secondary" onClick={() => load(true)} className="h-11 px-3.5" title={t('common.refresh')} aria-label={t('common.refresh')}>
               <RefreshCw className="w-4 h-4" />
             </Button>
           </div>
@@ -271,7 +273,7 @@ export default function ReportsPage() {
 
       {loading ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {[...Array(4)].map((_, i) => <div key={i} className="h-24 rounded-3xl bg-slate-100 dark:bg-slate-700 animate-pulse" />)}
+          {[...Array(4)].map((_, i) => <div key={i} className="h-24 rounded-3xl shimmer" />)}
         </div>
       ) : error ? (
         <LoadError title={t('reports.errorTitle')} onRetry={() => load(true)} />

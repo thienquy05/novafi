@@ -469,6 +469,10 @@
       "bucketDriftWinBody": "{bucket} came in at {actual}% against a {target}% target — {amount} better than planned."
   },
   "bills": {
+    "emptyTitle": "No bills added yet",
+    "emptyBody": "Add your first recurring bill to start tracking.",
+    "addFirst": "Add your first bill",
+    "loadError": "Couldn't load bills",
     "title": "Bills",
     "subtitle": "Recurring payments & schedule",
     "active": "Active",
@@ -648,6 +652,9 @@
     "confirmDelete": "Delete this loan? Any linked cash movements will be reversed."
   },
   "accounts": {
+    "emptyTitle": "No accounts yet",
+    "emptyBody": "Add your checking account first — paychecks will be tracked there.",
+    "addFirst": "Add your first account",
     "title": "Accounts",
     "subtitle": "Manage your checking, savings, and credit cards",
     "netWorth": "Net Worth",
@@ -1066,6 +1073,7 @@
     "phInterest": "e.g. Interest payment"
   },
   "planning": {
+    "ofTarget": "of {amount}",
     "addMoney": "Add money",
     "addMoneyTitle": "Add money to {name}",
     "addMoneyFrom": "From account",
@@ -1209,6 +1217,10 @@
     "errorTitle": "Couldn't load transactions"
   },
   "settings": {
+    "unsaved": "Unsaved changes",
+    "resetDefaults": "Reset defaults",
+    "resetShort": "Reset",
+    "saveHint": "Changes take effect after you click {btn}.",
     "notifications": "Notifications",
     "notificationsDesc": "Choose what the bell warns you about. Saved to your account.",
     "notifType_overdraft": "Low balance & overdraft",

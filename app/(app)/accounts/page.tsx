@@ -7,6 +7,7 @@ import { creditUtilization, creditUtilStatus, calcLoanPayoff, calcLoanExtraPayme
 import { buildLoanPaymentTxs } from '@/lib/loanPayments';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -309,7 +310,7 @@ export default function AccountsPage() {
   }, [accounts]);
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6 sm:space-y-8 pb-24 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       {/* Pull-to-refresh indicator */}
       <PullToRefresh onRefresh={() => load(true)} />
 
@@ -329,15 +330,15 @@ export default function AccountsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-indigo-100 dark:border-indigo-800/50 hover:border-indigo-200 dark:hover:border-indigo-800/50">
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.netWorth')}</p>
-          <FitText maxSize={28} minSize={13} className={`font-extrabold mt-2 ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(netWorth)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={13} className={`font-extrabold mt-2 ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(netWorth)}</FitText>
         </Card>
         <Card>
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.totalAssets')}</p>
-          <FitText maxSize={28} minSize={13} className="font-extrabold mt-2 text-slate-900 dark:text-slate-100">{formatCurrency(totalAssets)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={13} className="font-extrabold mt-2 text-slate-900 dark:text-slate-100">{formatCurrency(totalAssets)}</FitText>
         </Card>
         <Card>
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.totalDebt')}</p>
-          <FitText maxSize={28} minSize={13} className="font-extrabold mt-2 text-rose-600 dark:text-rose-400">{formatCurrency(totalDebt)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={13} className="font-extrabold mt-2 text-rose-600 dark:text-rose-400">{formatCurrency(totalDebt)}</FitText>
         </Card>
       </div>
 
@@ -346,14 +347,7 @@ export default function AccountsPage() {
       ) : error ? (
         <LoadError onRetry={() => load(true)} />
       ) : accounts.length === 0 ? (
-        <Card className="text-center py-16 bg-slate-50 dark:bg-slate-700/50 border-slate-100 dark:border-slate-700/60">
-          <div className="w-16 h-16 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center mx-auto mb-4 shadow-sm border border-slate-100 dark:border-slate-700/60">
-            <Landmark className="w-8 h-8 text-slate-400 dark:text-slate-500" />
-          </div>
-          <p className="text-slate-900 dark:text-slate-100 font-bold text-lg mb-1">No accounts yet.</p>
-          <p className="text-slate-500 dark:text-slate-400 font-medium mb-6">Add your checking account first — paychecks will be tracked there.</p>
-          <Button onClick={openAdd} className="shadow-sm">Add Your First Account</Button>
-        </Card>
+        <EmptyState icon={Landmark} title={t('accounts.emptyTitle')} body={t('accounts.emptyBody')} action={<Button onClick={openAdd} className="shadow-sm">{t('accounts.addFirst')}</Button>} />
       ) : (
         <div className="space-y-8">
           {(Object.entries(grouped) as [Account['type'], Account[]][])

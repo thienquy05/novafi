@@ -36,6 +36,18 @@
   --color-savings: #8b5cf6;
 }
 
+/* Mobile shell geometry — ONE source of truth for everything that has to clear
+   the floating bottom nav (pages, sheets, the PWA banner, the Nova bubble).
+   --mnav-bottom: gap between the nav and the screen edge (never inside the
+   iPhone home-indicator area). --mnav-top: distance from the screen bottom to
+   the nav's top edge (68px bar + 2px border). The raised "+" pokes ~14px above
+   that, so floating UI adds --mnav-float on top. */
+:root {
+  --mnav-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  --mnav-top: calc(var(--mnav-bottom) + 70px);
+  --mnav-float: calc(var(--mnav-top) + 1.25rem);
+}
+
 @layer base {
   html {
     color-scheme: light;
@@ -99,6 +111,17 @@
 }
 
 @layer utilities {
+  /* The frame every section page sits in: same gutters everywhere, centred,
+     and on phones enough bottom room that the last row can scroll clear of the
+     floating nav AND the Nova bubble above it. Each page still picks its own
+     max-w-* (content width differs on purpose) and its section gap. */
+  .page-shell {
+    margin-inline: auto;
+    padding: 1rem 1rem calc(var(--mnav-float) + 4.75rem);
+  }
+  @media (min-width: 768px) {
+    .page-shell { padding: 2rem; }
+  }
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 24px);
   }
@@ -250,6 +273,13 @@
 
   /* Honor reduced-motion: hold static, no sweep / no pulse / no draw. */
   @media (prefers-reduced-motion: reduce) {
+    /* CSS press/hover transforms (active:scale-*, hover:-translate-*, rotating
+       chevrons) end instantly. Keyframe animations are left alone so loading
+       spinners keep turning; framer-motion is covered by MotionConfig. */
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
     .shimmer {
       animation: none;
       background-image: none;

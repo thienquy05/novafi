@@ -1776,7 +1776,7 @@ export default function TransactionsPage() {
   const showDraftCategories = draftFilter !== 'transfer';
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-5 sm:space-y-7 pb-28 md:pb-8">
+    <div className="page-shell max-w-5xl space-y-6 sm:space-y-8">
       <PullToRefresh onRefresh={() => load(true)} />
 
       <PageHeader
@@ -1850,15 +1850,15 @@ export default function TransactionsPage() {
       <div className="grid grid-cols-3 gap-3">
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.income')}</p>
-          <p className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{formatCompact(totalIncome)}</p>
+          <p className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalIncome)}</p>
         </Card>
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('transactions.spending')}</p>
-          <p className="font-extrabold text-rose-600 dark:text-rose-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{formatCompact(totalExpense)}</p>
+          <p className="font-extrabold text-rose-600 dark:text-rose-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalExpense)}</p>
         </Card>
         <Card className="p-4 sm:p-5 min-w-0 border-indigo-100 dark:border-indigo-800/50">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.net')}</p>
-          <p className={`font-extrabold mt-1.5 text-base sm:text-lg wrap-anywhere ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCompact(totalIncome - totalExpense)}</p>
+          <p className={`font-extrabold mt-1.5 text-base sm:text-lg wrap-anywhere ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalIncome - totalExpense)}</p>
         </Card>
       </div>
 
@@ -1912,10 +1912,10 @@ export default function TransactionsPage() {
             {activeFilterCount > 0 ? `${t('transactions.filters')} (${activeFilterCount})` : t('transactions.filters')}
           </button>
           <div className="flex bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shrink-0">
-            <button onClick={() => setViewMode('list')} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'list' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewList')} title={t('transactions.viewList')}>
+            <button onClick={() => setViewMode('list')} aria-pressed={viewMode === 'list'} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'list' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewList')} title={t('transactions.viewList')}>
               <List className="w-4 h-4" />
             </button>
-            <button onClick={() => setViewMode('merchant')} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'merchant' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewMerchant')} title={t('transactions.viewMerchant')}>
+            <button onClick={() => setViewMode('merchant')} aria-pressed={viewMode === 'merchant'} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'merchant' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewMerchant')} title={t('transactions.viewMerchant')}>
               <Users className="w-4 h-4" />
             </button>
           </div>

@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n/context';
 import { motion, AnimatePresence, useDragControls } from 'framer-motion';
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -30,11 +32,37 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') { onClose(); return; }
+      // Keep Tab inside the dialog (focus trap): wrap from last → first and back.
+      if (e.key !== 'Tab' || !ref.current) return;
+      const items = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE))
+        .filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (items.length === 0) { e.preventDefault(); ref.current.focus(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === ref.current)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
     };
     if (open) document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   }, [open, onClose]);
+
+  // Move focus into the dialog when it opens and give it back to whatever opened
+  // it when it closes. The panel itself takes focus (not the first field), so a
+  // phone keyboard doesn't pop up uninvited; fields with autoFocus keep theirs.
+  useEffect(() => {
+    if (!open || !mounted) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const id = requestAnimationFrame(() => {
+      const panel = ref.current;
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(id);
+      if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true });
+    };
+  }, [open, mounted]);
 
   // Lock body scroll while modal is open
   useEffect(() => {
@@ -58,7 +86,7 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
         <div className="fixed inset-0 z-[200] flex items-end justify-center p-0 sm:p-6 sm:items-center"
           style={{
             paddingTop: 'env(safe-area-inset-top, 0px)',
-            paddingBottom: 'calc(4.5rem + env(safe-area-inset-bottom, 0px))',
+            paddingBottom: 'var(--mnav-top)',
           }}
         >
           {/* Backdrop */}
@@ -78,6 +106,7 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
+            tabIndex={-1}
             drag="y"
             dragControls={dragControls}
             dragListener={false}
@@ -94,12 +123,12 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
             className={cn(
               'relative z-10 w-full max-w-lg bg-white dark:bg-slate-800 shadow-2xl',
               'rounded-t-[2rem] sm:rounded-3xl',
-              'flex flex-col',
+              'flex flex-col outline-none',
               // Cap the sheet so its top (title + close button) always clears the
               // status bar / app top frame instead of being clipped under it. The
               // height budget subtracts the bottom nav offset, both safe-area
               // insets, and a small gap. Desktop stays a centered 90vh dialog.
-              'max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-1rem)] sm:max-h-[90vh]',
+              'max-h-[calc(100dvh-var(--mnav-top)-env(safe-area-inset-top,0px)-1rem)] sm:max-h-[90vh]',
               className
             )}
           >

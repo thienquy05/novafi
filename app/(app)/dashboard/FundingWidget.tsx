@@ -38,7 +38,7 @@ export function FundingWidget() {
 
   return (
     <a href="/funding" className="block">
-      <Card className="hover:shadow-md transition-shadow cursor-pointer">
+      <Card interactive>
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center">

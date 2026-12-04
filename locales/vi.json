@@ -469,6 +469,10 @@
       "bucketDriftWinBody": "{bucket} đạt {actual}% so với mục tiêu {target}% — tốt hơn kế hoạch {amount}."
   },
   "bills": {
+    "emptyTitle": "Chưa có hóa đơn nào",
+    "emptyBody": "Thêm hóa đơn định kỳ đầu tiên để bắt đầu theo dõi.",
+    "addFirst": "Thêm hóa đơn đầu tiên",
+    "loadError": "Không tải được hóa đơn",
     "title": "Hóa đơn",
     "subtitle": "Thanh toán định kỳ & lịch trình",
     "active": "Đang hoạt động",
@@ -648,6 +652,9 @@
     "confirmDelete": "Xóa khoản vay này? Mọi giao dịch tiền liên quan sẽ được hoàn lại."
   },
   "accounts": {
+    "emptyTitle": "Chưa có tài khoản nào",
+    "emptyBody": "Hãy thêm tài khoản thanh toán trước — lương sẽ được ghi nhận ở đó.",
+    "addFirst": "Thêm tài khoản đầu tiên",
     "title": "Tài khoản",
     "subtitle": "Quản lý tài khoản thanh toán, tiết kiệm và thẻ tín dụng",
     "netWorth": "Tài sản ròng",
@@ -1066,6 +1073,7 @@
     "phInterest": "VD: Tiền lãi ngân hàng"
   },
   "planning": {
+    "ofTarget": "trên {amount}",
     "addMoney": "Thêm tiền",
     "addMoneyTitle": "Thêm tiền vào {name}",
     "addMoneyFrom": "Từ tài khoản",
@@ -1209,6 +1217,10 @@
     "errorTitle": "Không thể tải giao dịch"
   },
   "settings": {
+    "unsaved": "Có thay đổi chưa lưu",
+    "resetDefaults": "Khôi phục mặc định",
+    "resetShort": "Đặt lại",
+    "saveHint": "Thay đổi có hiệu lực sau khi bạn bấm {btn}.",
     "notifications": "Thông báo",
     "notificationsDesc": "Chọn những gì chuông cảnh báo. Được lưu vào tài khoản của bạn.",
     "notifType_overdraft": "Số dư thấp & thấu chi",

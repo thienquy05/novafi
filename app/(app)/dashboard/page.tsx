@@ -973,18 +973,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   ];
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto pb-28 md:pb-8">
+    <div className="page-shell max-w-7xl">
       {/* Server-rendered page: re-pull on tab focus + every 60s so a dashboard
           left open stays live like every client page. */}
       <AutoRefreshOnFocus />
       <PullToRefresh />
       <Celebrations savingsRate={savingsRate} healthScore={healthScore} achievedGoals={achievedGoals} creditUtil={creditReport.overallUtil} />
 
-      <StaggerReveal className="space-y-5 sm:space-y-7">
-      {/* Header */}
+      <StaggerReveal className="space-y-6 sm:space-y-8">
+      {/* Header — one step smaller than section titles so the net-worth hero
+          stays the strongest thing on the page; long names wrap evenly. */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl md:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 font-display">
+        <div className="space-y-1 min-w-0">
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 font-display text-balance wrap-anywhere">
             {t('dashboard.greeting', lang, { name: settings.displayName?.trim() || session.user?.name?.split(' ')[0] || '' })}
           </h1>
           <div className="flex flex-wrap items-center gap-2">

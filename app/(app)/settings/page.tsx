@@ -96,6 +96,9 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // JSON of the settings as last loaded/saved — compared with the live form to
+  // show an "unsaved changes" dot on Save.
+  const [savedJson, setSavedJson] = useState<string | null>(null);
   const [newExpCat, setNewExpCat] = useState('');
   const [newIncCat, setNewIncCat] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -128,7 +131,7 @@ export default function SettingsPage() {
     ensureResources(['settings', 'contacts', 'transactions'])
       .then(({ settings: s, contacts: c, transactions: txs }) => {
         const tz = s.timeZone || DEFAULT_TIME_ZONE;
-        setSettings({
+        const loaded: TaxSettings = {
           ...s,
           displayName: s.displayName ?? '',
           customExpenseCategories: s.customExpenseCategories ?? [],
@@ -136,7 +139,9 @@ export default function SettingsPage() {
           hiddenExpenseCategories: s.hiddenExpenseCategories ?? [],
           hiddenIncomeCategories: s.hiddenIncomeCategories ?? [],
           timeZone: tz,
-        });
+        };
+        setSettings(loaded);
+        setSavedJson(JSON.stringify(loaded));
         if (s.language && s.language !== lang) {
           setLang(s.language);
         }
@@ -216,6 +221,8 @@ export default function SettingsPage() {
     setSettings((prev) => prev ? { ...prev, timeZone: tz } : prev);
   }
 
+  const dirty = settings !== null && savedJson !== null && JSON.stringify(settings) !== savedJson;
+
   async function handleSave() {
     if (!settings) return;
     setSaving(true);
@@ -234,12 +241,20 @@ export default function SettingsPage() {
       bucketTargetSavings: targets.savings,
     };
     setSettings(payload);
-    await fetch('/api/settings', {
+    // A failed write used to still flash "Saved" — now it says so and keeps the
+    // unsaved marker.
+    const res = await fetch('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
       headers: { 'Content-Type': 'application/json' },
-    });
+    }).catch(() => null);
+    if (!res?.ok) {
+      setSaving(false);
+      toast(t('settings.saveError'), 'error');
+      return;
+    }
     invalidateCategoriesCache();
+    setSavedJson(JSON.stringify(payload));
     setSaving(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -368,7 +383,7 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto pb-24 md:pb-8">
+    <div className="page-shell max-w-3xl">
       <PageHeader
         icon={SlidersHorizontal}
         tone="default"
@@ -379,12 +394,17 @@ export default function SettingsPage() {
           <>
             <Button variant="secondary" onClick={handleReset} className="flex-1 lg:flex-none shadow-sm">
               <RotateCcw className="w-4 h-4" />
-              <span className="hidden sm:inline">Reset Defaults</span>
-              <span className="sm:hidden">Reset</span>
+              <span className="hidden sm:inline">{t('settings.resetDefaults')}</span>
+              <span className="sm:hidden">{t('settings.resetShort')}</span>
             </Button>
             <Button onClick={handleSave} disabled={saving} className="flex-1 lg:flex-none shadow-sm">
               <Save className="w-4 h-4" />
               {saving ? t('common.saving') : saved ? t('settings.saved') : t('settings.saveSettings')}
+              {dirty && !saving && (
+                <span className="w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white/70 dark:ring-slate-900/40" title={t('settings.unsaved')}>
+                  <span className="sr-only">{t('settings.unsaved')}</span>
+                </span>
+              )}
             </Button>
           </>
         }
@@ -906,7 +926,7 @@ export default function SettingsPage() {
                     onChange={(e) => setNewExpCat(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExpCat(); } }}
                   />
-                  <button onClick={addExpCat} className="h-9 px-3 rounded-xl bg-indigo-600 text-white">
+                  <button onClick={addExpCat} aria-label={t('common.add')} className="hit-area h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
                     <Plus className="w-4 h-4" />
                   </button>
                 </div>
@@ -950,7 +970,7 @@ export default function SettingsPage() {
                 </div>
               </div>
             </div>
-            <p className="text-xs font-medium text-slate-400 dark:text-slate-500 mt-4">Changes take effect after clicking {t('settings.saveSettings')}.</p>
+            <p className="text-xs font-medium text-slate-400 dark:text-slate-500 mt-4">{t('settings.saveHint', { btn: t('settings.saveSettings') })}</p>
           </Card>
 
           {/* ── 50/30/20 buckets ── */}
@@ -1062,7 +1082,7 @@ export default function SettingsPage() {
                 onChange={(e) => setNewContactName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addContact(); } }}
               />
-              <button onClick={addContact} disabled={addingContact || !newContactName.trim()} className="h-9 px-3 rounded-xl bg-indigo-600 text-white disabled:opacity-40 flex items-center gap-1.5 text-sm font-bold">
+              <button onClick={addContact} disabled={addingContact || !newContactName.trim()} aria-label={t('settings.addContactBtn')} className="hit-area h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 flex items-center gap-1.5 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
                 <UserPlus className="w-4 h-4" /><span className="hidden sm:inline">{t('settings.addContactBtn')}</span>
               </button>
             </div>
