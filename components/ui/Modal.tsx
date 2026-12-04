@@ -64,6 +64,15 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
     };
   }, [open, mounted]);
 
+  // Swipe-to-close starts from the top of the sheet, phones only (on desktop
+  // it's a centred dialog and the title stays selectable). Taps on buttons in
+  // that area (the X) are never turned into a drag.
+  const startSwipe = (e: React.PointerEvent) => {
+    if (window.matchMedia('(min-width: 640px)').matches) return;
+    if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+    dragControls.start(e);
+  };
+
   // Lock body scroll while modal is open
   useEffect(() => {
     if (open) {
@@ -112,8 +121,12 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
             dragListener={false}
             dragConstraints={{ top: 0 }}
             dragElastic={0}
+            dragMomentum={false}
+            // Only straight down closes it: a short swipe or a quick flick.
+            // If it doesn't close, it springs back to where it was.
+            dragSnapToOrigin
             onDragEnd={(_, { offset, velocity }) => {
-              if (offset.y > 100 || velocity.y > 500) onClose();
+              if (offset.y > 70 || velocity.y > 400) onClose();
             }}
             initial={{ opacity: 0, y: '100%' }}
             animate={{ opacity: 1, y: 0 }}
@@ -122,6 +135,8 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
             style={{ willChange: 'transform' }}
             className={cn(
               'relative z-10 w-full max-w-lg bg-white dark:bg-slate-800 shadow-2xl',
+              // Never wider than the screen, and nothing inside can push it sideways.
+              'min-w-0 overflow-hidden',
               'rounded-t-[2rem] sm:rounded-3xl',
               'flex flex-col outline-none',
               // Cap the sheet so its top (title + close button) always clears the
@@ -132,16 +147,21 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
               className
             )}
           >
-            {/* Drag handle — mobile only. Larger touch target than visual indicator. */}
+            {/* Grab area — on phones the whole top (handle bar + title row)
+                swipes the sheet down, not just the thin bar. touch-none stops
+                the browser from panning the page instead. The close button is
+                left out so a tap on it is always a tap. */}
             <div
-              className="shrink-0 pt-3 pb-1.5 sm:hidden flex justify-center touch-none select-none cursor-grab active:cursor-grabbing tap-highlight-none"
-              onPointerDown={(e) => dragControls.start(e)}
+              className="shrink-0 touch-none select-none sm:touch-auto sm:select-text"
+              onPointerDown={startSwipe}
             >
+            {/* Drag handle — mobile only (visual cue). */}
+            <div className="pt-3 pb-1.5 sm:hidden flex justify-center cursor-grab active:cursor-grabbing tap-highlight-none">
               <div className="w-10 h-1 rounded-full bg-slate-200 dark:bg-slate-600" />
             </div>
 
             {/* Header */}
-            <div className="shrink-0 flex items-center justify-between px-6 pt-3 pb-3 sm:px-8 sm:pt-6 sm:pb-4">
+            <div className="flex items-center justify-between px-6 pt-3 pb-3 sm:px-8 sm:pt-6 sm:pb-4">
               <h2 id={titleId} className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">{title}</h2>
               <button
                 onClick={onClose}
@@ -151,9 +171,12 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
                 <X className="w-4.5 h-4.5" />
               </button>
             </div>
+            </div>
 
-            {/* Scrollable body — overscroll-contain prevents page scroll bleed */}
-            <div className="overflow-y-auto overscroll-contain flex-1 px-6 sm:px-8">
+            {/* Scrollable body — scrolls up/down only: overflow-x-hidden + pan-y
+                so a sideways finger move never slides the form left/right;
+                overscroll-contain prevents page scroll bleed. */}
+            <div className="overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y min-w-0 flex-1 px-6 sm:px-8">
               {children}
             </div>
           </motion.div>

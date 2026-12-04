@@ -6,6 +6,12 @@ The single running log of NovaFi changes. **One file only** (`/memory.md` at the
 
 ---
 
+## 2026-12-04 — Pop-up sheet: no sideways sliding, swipe down from the top (branch claude/admiring-faraday-fvu67d)
+- WHY: on iPhone the Quick Add pop-up (nav "+") slid left/right when touched, and it could only be swiped closed from the thin grey bar. User's choice: "locked + easy swipe down" — the sheet never slides sideways and closes by swiping down from anywhere on its top part.
+- `components/ui/Modal.tsx` (shared, so every pop-up gets it): panel `min-w-0 overflow-hidden`; the scroll body is `overflow-x-hidden touch-pan-y` (vertical scroll only). The whole top (handle bar + title row) is the grab area on phones (`startSwipe`: skipped at ≥640px and on buttons/fields, so the X is always a tap). Closes at 70px down or a 400px/s flick (was 100px / 500); otherwise `dragSnapToOrigin` springs it back, `dragMomentum={false}`.
+- `components/ui/Input.tsx`: date/time inputs get `min-w-0 appearance-none` + left-aligned value — iPhone Safari draws them wider than `w-full`, the likely cause of the sideways slide; wrapper `min-w-0`.
+- Verified: typecheck, 851 tests; Playwright iPhone 13 (mock mode): body scrollWidth = clientWidth = 390, scrollLeft stays 0; swipe down on the title closes, a short drag springs back, X still closes. Not verified on a real iPhone (Chromium can't reproduce Safari's date-field width).
+
 ## 2026-12-04 — UI polish finish: spending legend, Settings unsaved marker (branch claude/lucid-lovelace-p5kp8t)
 - Dashboard "Spending this month" (`DashboardRecharts.tsx`): donut + legend sit side by side only when the CARD is ≥ 36rem (`@container` / `@xl:` container query, not the viewport). In the half-width desktop slot the legend now goes under the donut and category names wrap (were truncated to "B…", "G…" at 1440px).
 - Settings: Save shows an amber "unsaved changes" dot (sr-only label `settings.unsaved`) whenever the form differs from what was last loaded/saved (`savedJson`). A failed save used to flash "Saved" anyway — it now checks `res.ok`, toasts `settings.saveError` and keeps the dot. "Reset Defaults"/"Reset" localized (`settings.resetDefaults|resetShort`, en + vi).
