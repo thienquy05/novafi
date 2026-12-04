@@ -950,7 +950,7 @@ export default function SettingsPage() {
                 </div>
               </div>
             </div>
-            <p className="text-xs font-medium text-slate-400 dark:text-slate-500 mt-4">Changes take effect after clicking {t('settings.saveSettings')}.</p>
+            <p className="text-xs font-medium text-slate-400 dark:text-slate-500 mt-4">{t('settings.saveHint', { btn: t('settings.saveSettings') })}</p>
           </Card>
 
           {/* ── 50/30/20 buckets ── */}

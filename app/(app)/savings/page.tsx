@@ -345,7 +345,8 @@ export default function SavingsPage() {
                 <ArrowUpRight className="w-5 h-5" />
                 {t('savings.withdraw')}
               </Button>
-              <Button onClick={() => openAction('deposit')} className="flex-1 lg:flex-none shadow-sm">
+              {/* Deposit leads on phones (full-width first row); on desktop it sits last, at the right. */}
+              <Button onClick={() => openAction('deposit')} className="w-full sm:w-auto sm:flex-1 lg:flex-none order-first lg:order-last shadow-sm">
                 <ArrowDownLeft className="w-5 h-5" />
                 {t('savings.deposit')}
               </Button>

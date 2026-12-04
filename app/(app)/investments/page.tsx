@@ -212,11 +212,13 @@ export default function InvestmentsPage() {
             return (
               <Card key={acc.id} className="p-5 space-y-4">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-base font-extrabold text-slate-900 dark:text-slate-100 truncate">{acc.name}</p>
-                    {acc.institution && <p className="text-xs text-slate-400 dark:text-slate-500 truncate">{acc.institution}</p>}
+                  {/* Name wraps (shown only here); the value column is capped so a
+                      huge balance shrinks via FitText instead of squeezing the name. */}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base font-extrabold text-slate-900 dark:text-slate-100 wrap-anywhere">{acc.name}</p>
+                    {acc.institution && <p className="text-xs text-slate-400 dark:text-slate-500 wrap-anywhere">{acc.institution}</p>}
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 max-w-[50%]">
                     <FitText maxSize={20} minSize={12} className="font-extrabold text-slate-900 dark:text-slate-100">{formatCurrency(s.value)}</FitText>
                     <p className={`text-xs font-semibold flex items-center justify-end gap-0.5 ${up ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                       {up ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}

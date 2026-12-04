@@ -1073,6 +1073,7 @@
     "phInterest": "e.g. Interest payment"
   },
   "planning": {
+    "ofTarget": "of {amount}",
     "addMoney": "Add money",
     "addMoneyTitle": "Add money to {name}",
     "addMoneyFrom": "From account",
@@ -1216,6 +1217,7 @@
     "errorTitle": "Couldn't load transactions"
   },
   "settings": {
+    "saveHint": "Changes take effect after you click {btn}.",
     "notifications": "Notifications",
     "notificationsDesc": "Choose what the bell warns you about. Saved to your account.",
     "notifType_overdraft": "Low balance & overdraft",

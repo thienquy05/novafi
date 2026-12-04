@@ -30,14 +30,19 @@ function flattenItems(children: React.ReactNode): React.ReactNode[] {
   });
   return out;
 }
+// Motion scale (UI polish 2026-12): sections settle fast — 240ms, 8px travel,
+// 40ms apart, with the app's standard "decelerate" curve. A page of ~8 sections
+// is fully in by ~0.55s instead of ~0.9s.
+const EASE_OUT: [number, number, number, number] = [0.2, 0, 0, 1];
+
 const container: Variants = {
   hidden: {},
-  show: { transition: { staggerChildren: 0.06, delayChildren: 0.02 } },
+  show: { transition: { staggerChildren: 0.04, delayChildren: 0.02 } },
 };
 
 const item: Variants = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: 'easeOut' } },
+  hidden: { opacity: 0, y: 8 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.24, ease: EASE_OUT } },
 };
 
 export function StaggerReveal({

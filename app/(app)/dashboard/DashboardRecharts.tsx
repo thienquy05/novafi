@@ -93,7 +93,7 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
         role="img"
         aria-label={isEmpty ? t('charts.noExpenseData') : `${t('charts.total')}: ${formatCurrency(categoryTotal)}`}
       >
-        {!ready ? <div className="w-full h-full rounded-full bg-slate-100 dark:bg-slate-700 animate-pulse" /> : <ResponsiveContainer width="100%" height="100%">
+        {!ready ? <div className="w-full h-full rounded-full shimmer" /> : <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
               data={displayData}
@@ -193,7 +193,7 @@ export function MonthlyBarChart({ data }: { data: MonthlyData[] }) {
   return (
     <>
     <figure className={`h-64 w-full mt-4 ${data.some((d) => d.key) ? 'cursor-pointer' : ''}`} role="img" aria-label={`${t('dashboard.cashFlow')}: ${t('common.income')} vs ${t('common.expenses')}`}>
-      {!ready ? <div className="w-full h-full rounded-2xl bg-slate-100 dark:bg-slate-700 animate-pulse" /> : <ResponsiveContainer width="100%" height="100%">
+      {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} barGap={6} onClick={(state) => openMonth(state?.activeTooltipIndex)}>
           <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
           <XAxis
@@ -272,7 +272,7 @@ export function BudgetVsActualChart({ data }: { data: BudgetData[] }) {
       role="img"
       aria-label={t('dashboard.budgetProgress')}
     >
-      {!ready ? <div className="w-full h-full rounded-2xl bg-slate-100 dark:bg-slate-700 animate-pulse" /> : (
+      {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : (
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 12, left: 0, bottom: 0 }} barGap={2} barCategoryGap={12}>
             <CartesianGrid strokeDasharray="3 3" stroke={c.grid} horizontal={false} />
@@ -430,7 +430,7 @@ export function NetWorthTrendChart({ data, projection, assumption }: { data: Net
         role="img"
         aria-label={`${t('dashboard.netWorthTrend')}: ${formatCurrency(latest)}${hasProjection ? ` · ${t('charts.projected')} ${projection![projection!.length - 1].label}: ${formatCurrency(projection![projection!.length - 1].projected)}` : ''}`}
       >
-        {!ready ? <div className="w-full h-full rounded-2xl bg-slate-100 dark:bg-slate-700 animate-pulse" /> : <ResponsiveContainer width="100%" height="100%">
+        {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={chartData} margin={{ top: 8, right: 10, left: -10, bottom: 0 }}>
             <defs>
               <linearGradient id="nwPositive" x1="0" y1="0" x2="0" y2="1">

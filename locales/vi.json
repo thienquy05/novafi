@@ -1073,6 +1073,7 @@
     "phInterest": "VD: Tiền lãi ngân hàng"
   },
   "planning": {
+    "ofTarget": "trên {amount}",
     "addMoney": "Thêm tiền",
     "addMoneyTitle": "Thêm tiền vào {name}",
     "addMoneyFrom": "Từ tài khoản",
@@ -1216,6 +1217,7 @@
     "errorTitle": "Không thể tải giao dịch"
   },
   "settings": {
+    "saveHint": "Thay đổi có hiệu lực sau khi bạn bấm {btn}.",
     "notifications": "Thông báo",
     "notificationsDesc": "Chọn những gì chuông cảnh báo. Được lưu vào tài khoản của bạn.",
     "notifType_overdraft": "Số dư thấp & thấu chi",

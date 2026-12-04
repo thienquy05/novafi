@@ -1912,10 +1912,10 @@ export default function TransactionsPage() {
             {activeFilterCount > 0 ? `${t('transactions.filters')} (${activeFilterCount})` : t('transactions.filters')}
           </button>
           <div className="flex bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shrink-0">
-            <button onClick={() => setViewMode('list')} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'list' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewList')} title={t('transactions.viewList')}>
+            <button onClick={() => setViewMode('list')} aria-pressed={viewMode === 'list'} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'list' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewList')} title={t('transactions.viewList')}>
               <List className="w-4 h-4" />
             </button>
-            <button onClick={() => setViewMode('merchant')} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'merchant' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewMerchant')} title={t('transactions.viewMerchant')}>
+            <button onClick={() => setViewMode('merchant')} aria-pressed={viewMode === 'merchant'} className={`px-3 h-11 transition-all duration-200 ${viewMode === 'merchant' ? 'bg-indigo-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'}`} aria-label={t('transactions.viewMerchant')} title={t('transactions.viewMerchant')}>
               <Users className="w-4 h-4" />
             </button>
           </div>

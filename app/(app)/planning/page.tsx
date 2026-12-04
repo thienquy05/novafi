@@ -520,7 +520,7 @@ export default function PlanningPage() {
         <Card className="min-w-0 p-4 sm:p-5 border-emerald-100 dark:border-emerald-800/50">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.goalsSaved')}</p>
           <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tracking-tight`}>{formatCurrency(totalGoalSaved)}</FitText>
-          <p className="text-xs font-bold text-slate-400 dark:text-slate-500 mt-0.5 [overflow-wrap:anywhere]">of {formatCurrency(totalGoalTarget)}</p>
+          <p className="text-xs font-bold text-slate-400 dark:text-slate-500 mt-0.5 [overflow-wrap:anywhere]">{loading ? '\u00a0' : t('planning.ofTarget', { amount: formatCurrency(totalGoalTarget) })}</p>
         </Card>
         <Card className={`p-4 sm:p-5 ${overBudgetCount > 0 ? 'border-rose-100 dark:border-rose-800/50' : ''}`}>
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.overBudget')}</p>

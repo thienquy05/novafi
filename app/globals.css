@@ -273,6 +273,13 @@
 
   /* Honor reduced-motion: hold static, no sweep / no pulse / no draw. */
   @media (prefers-reduced-motion: reduce) {
+    /* CSS press/hover transforms (active:scale-*, hover:-translate-*, rotating
+       chevrons) end instantly. Keyframe animations are left alone so loading
+       spinners keep turning; framer-motion is covered by MotionConfig. */
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
     .shimmer {
       animation: none;
       background-image: none;
