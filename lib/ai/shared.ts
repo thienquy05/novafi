@@ -11,7 +11,8 @@ export type SmartText = {
 };
 
 /** A write Nova planned, shown as a card under its reply (see lib/ai/actions.ts). */
-export type ActionStatus = 'pending' | 'running' | 'done' | 'failed' | 'changed' | 'cancelled' | 'replaced';
+/** pending = waiting for the user's OK; queued = OK'd, waiting for the card before it to finish saving. */
+export type ActionStatus = 'pending' | 'queued' | 'running' | 'done' | 'failed' | 'changed' | 'cancelled' | 'replaced';
 export type ActionCard = {
   /** Client-side identity of this card (two identical requests share an fp but are separate cards). */
   id: string;
@@ -20,6 +21,7 @@ export type ActionCard = {
   input: unknown;
   title: string;
   lines: string[];
+  /** false only when the user already said yes in words to this exact plan. */
   needsConfirm: boolean;
   status: ActionStatus;
 };

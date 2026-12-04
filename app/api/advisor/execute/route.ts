@@ -6,14 +6,25 @@ import * as transactions from '@/app/api/transactions/route';
 import * as funding from '@/app/api/funding/route';
 import * as loans from '@/app/api/loans/route';
 import * as splits from '@/app/api/splits/route';
+import * as settle from '@/app/api/settle/route';
+import * as bills from '@/app/api/bills/route';
+import * as budgets from '@/app/api/budgets/route';
+import * as goals from '@/app/api/goals/route';
+import * as accounts from '@/app/api/accounts/route';
+import * as contacts from '@/app/api/contacts/route';
+import * as subscriptions from '@/app/api/subscriptions/route';
+import * as paychecks from '@/app/api/paychecks/route';
+import * as categories from '@/app/api/categories/route';
 
-// Runs one action Nova planned (lib/ai/actions.ts), after the user's Confirm or
-// straight away for a clear simple one. The client sends back only the tool name,
+// Runs one action Nova planned (lib/ai/actions.ts) after the user's OK — the
+// Confirm button, or a typed yes to the reply that proposed it. The client sends back only the tool name,
 // its input and the fingerprint it was shown; the plan is rebuilt here from fresh
 // data and refused with 409 if anything it would write differs from what the card
 // showed. The write itself goes through the SAME route handler the manual UI uses
 // (balances, linked records, cache invalidation), and withSession stamps the
-// write-version cookie so every page refetches.
+// write-version cookie so every page refetches. A plan with several requests runs
+// them in order and stops at the first failure; the whole action holds the user's
+// write lock (withSession), so nothing else can write in between.
 
 export const maxDuration = 60;
 
@@ -23,6 +34,15 @@ const ROUTES: Record<ActionPath, Partial<Record<'POST' | 'PUT' | 'DELETE', Handl
   '/api/funding': funding,
   '/api/loans': loans,
   '/api/splits': splits,
+  '/api/settle': settle,
+  '/api/bills': bills,
+  '/api/budgets': budgets,
+  '/api/goals': goals,
+  '/api/accounts': accounts,
+  '/api/contacts': contacts,
+  '/api/subscriptions': subscriptions,
+  '/api/paychecks': paychecks,
+  '/api/categories': categories,
 };
 
 export const POST = withSession(async ({ accessToken, spreadsheetId, req }) => {
@@ -38,21 +58,28 @@ export const POST = withSession(async ({ accessToken, spreadsheetId, req }) => {
   const res = planAction(body.tool, body.input, { ...inputs.toolEnv, lang: inputs.lang });
   if (!res.ok || res.plan.fp !== body.fp) return NextResponse.json({ error: 'changed' }, { status: 409 });
 
-  const { method, path, body: payload } = res.plan.request;
-  const handler = ROUTES[path]?.[method];
-  if (!handler) return NextResponse.json({ error: 'bad_request' }, { status: 400 });
-  // A failure may be partial (the handlers write the ledger row first), so the client
-  // says "check the page" rather than offering a blind retry that could double it.
+  const steps = res.plan.requests.map((r) => ({ ...r, handler: ROUTES[r.path]?.[r.method] }));
+  if (steps.some((x) => !x.handler)) return NextResponse.json({ error: 'bad_request' }, { status: 400 });
+  // A failure may be partial (the handlers write the ledger row first, and earlier steps
+  // are already saved), so the client says "check the page" rather than offering a blind
+  // retry that could double it.
+  let step = 0;
   try {
-    const inner = await handler(new NextRequest(new URL(path, req.url), {
-      method,
-      headers: { 'content-type': 'application/json', cookie: req.headers.get('cookie') ?? '' },
-      body: JSON.stringify(payload),
-    }));
-    if (!inner.ok) return NextResponse.json({ error: 'failed' }, { status: 502 });
+    for (const { method, path, body: payload, handler } of steps) {
+      const inner = await handler!(new NextRequest(new URL(path, req.url), {
+        method,
+        headers: { 'content-type': 'application/json', cookie: req.headers.get('cookie') ?? '' },
+        body: JSON.stringify(payload),
+      }));
+      if (!inner.ok) {
+        console.error('[nova execute]', body.tool, `step ${step + 1}/${steps.length}`, path, inner.status);
+        return NextResponse.json({ error: 'failed', savedSteps: step }, { status: 502 });
+      }
+      step += 1;
+    }
   } catch (err) {
-    console.error('[nova execute]', body.tool, err);
-    return NextResponse.json({ error: 'failed' }, { status: 502 });
+    console.error('[nova execute]', body.tool, `step ${step + 1}/${steps.length}`, err);
+    return NextResponse.json({ error: 'failed', savedSteps: step }, { status: 502 });
   }
   return NextResponse.json({ ok: true });
 });

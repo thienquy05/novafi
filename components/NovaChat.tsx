@@ -100,6 +100,7 @@ function ActionCardView({ card, locked, onConfirm, onCancel }: { card: ActionCar
   const { t } = useTranslation();
   const tone: Record<ActionStatus, string> = {
     pending: 'ring-indigo-200 dark:ring-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/30',
+    queued: 'ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-800',
     running: 'ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-800',
     done: 'ring-emerald-200 dark:ring-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30',
     failed: 'ring-rose-200 dark:ring-rose-800 bg-rose-50/60 dark:bg-rose-950/30',
@@ -131,12 +132,12 @@ function ActionCardView({ card, locked, onConfirm, onCancel }: { card: ActionCar
           </div>
         ) : (
           <p className={cn('flex items-center gap-1.5 text-xs font-bold wrap-anywhere', {
-            'text-slate-500 dark:text-slate-400': card.status === 'running' || card.status === 'cancelled' || card.status === 'replaced',
+            'text-slate-500 dark:text-slate-400': card.status === 'running' || card.status === 'queued' || card.status === 'cancelled' || card.status === 'replaced',
             'text-emerald-700 dark:text-emerald-300': card.status === 'done',
             'text-rose-700 dark:text-rose-300': card.status === 'failed',
             'text-amber-700 dark:text-amber-300': card.status === 'changed',
           })}>
-            {card.status === 'running' && <Loader2 className="w-3.5 h-3.5 shrink-0 motion-safe:animate-spin" />}
+            {(card.status === 'running' || card.status === 'queued') && <Loader2 className="w-3.5 h-3.5 shrink-0 motion-safe:animate-spin" />}
             {card.status === 'done' && <Check className="w-3.5 h-3.5 shrink-0" />}
             {(card.status === 'failed' || card.status === 'changed') && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
             {(card.status === 'cancelled' || card.status === 'replaced') && <Ban className="w-3.5 h-3.5 shrink-0" />}
@@ -216,8 +217,9 @@ export function NovaChat() {
       const actions = toCards(cards, ids);
       setMessages((list) => [...markReplaced(list.slice(0, -1), cards), { role: 'assistant', content: text.trim(), actions }]);
       if (failKey) setError(failKey.trim());
-      // A clear simple action runs straight away; risky ones wait for Confirm.
-      for (const a of actions ?? []) if (!a.needsConfirm) void runRef.current(a);
+      // Only plans the user already approved in words ("yes" to the cards above) start here,
+      // one after another; everything else waits for its Confirm button.
+      enqueueRef.current((actions ?? []).filter((a) => !a.needsConfirm));
     } catch (err) {
       if (ac.signal.aborted) return;
       // Drop the failed exchange (the user turn + the reply) so the history stays alternating.
@@ -239,27 +241,56 @@ export function NovaChat() {
 
   // Each card runs at most once per page load, whatever the render state says.
   const startedRef = useRef(new Set<string>());
-  // Run one planned action through /api/advisor/execute (re-planned server-side; 409 = data changed since the card was shown).
-  const runAction = useCallback(async (card: ActionCard) => {
-    if (startedRef.current.has(card.id)) return;
-    startedRef.current.add(card.id);
-    setStatus(card.id, 'running');
-    try {
-      const res = await fetch('/api/advisor/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: card.tool, input: card.input, fp: card.fp }),
-      });
-      setStatus(card.id, res.ok ? 'done' : res.status === 409 ? 'changed' : 'failed');
-    } catch {
-      setStatus(card.id, 'failed');
+  // Approved cards save ONE AT A TIME, in order: each is re-planned server-side against
+  // what the one before it just wrote (409 = data changed since the card was shown).
+  // Saving several at once is what used to corrupt balances and duplicate rows.
+  const queueRef = useRef<ActionCard[]>([]);
+  const drainingRef = useRef(false);
+  const enqueue = useCallback((cards: ActionCard[]) => {
+    const fresh = cards.filter((c) => !startedRef.current.has(c.id));
+    if (!fresh.length) return;
+    for (const c of fresh) {
+      startedRef.current.add(c.id);
+      setStatus(c.id, 'queued');
     }
+    queueRef.current.push(...fresh);
+    if (drainingRef.current) return;
+    drainingRef.current = true;
+    void (async () => {
+      try {
+        for (let card = queueRef.current.shift(); card; card = queueRef.current.shift()) {
+          setStatus(card.id, 'running');
+          let status: ActionStatus = 'failed';
+          try {
+            const res = await fetch('/api/advisor/execute', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tool: card.tool, input: card.input, fp: card.fp }),
+            });
+            status = res.ok ? 'done' : res.status === 409 ? 'changed' : 'failed';
+          } catch { /* network error: outcome unknown → failed ("check the page") */ }
+          setStatus(card.id, status);
+          if (status !== 'done') {
+            // Never push on after a problem: the cards behind it go back to waiting for the user.
+            const rest = queueRef.current.splice(0);
+            for (const r of rest) {
+              startedRef.current.delete(r.id);
+              setStatus(r.id, 'pending');
+            }
+            if (rest.length) setError('advisor.actionsStopped');
+          }
+        }
+      } finally {
+        drainingRef.current = false;
+      }
+    })();
   }, [setStatus]);
-  const runRef = useRef(runAction);
-  useEffect(() => { runRef.current = runAction; }, [runAction]);
+  const enqueueRef = useRef(enqueue);
+  useEffect(() => { enqueueRef.current = enqueue; }, [enqueue]);
 
   const startFresh = useCallback(() => {
     abortRef.current?.abort();
+    queueRef.current = []; // cards not started yet are dropped; the one being saved finishes
     try { sessionStorage.removeItem(STORE_KEY); } catch { /* ignore */ }
     setMessages([]);
     setError(null);
@@ -273,7 +304,7 @@ export function NovaChat() {
       const saved = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? 'null') as { lang: string; messages: ChatMessage[] } | null;
       if (saved?.lang === lang && Array.isArray(saved.messages) && saved.messages.length >= 2) {
         setMessages(saved.messages.map((m) => (m.actions
-          ? { ...m, actions: m.actions.map((a, j) => ({ ...a, id: a.id || `r${j}-${a.fp}`, status: a.status === 'running' ? 'changed' as const : a.status })) }
+          ? { ...m, actions: m.actions.map((a, j) => ({ ...a, id: a.id || `r${j}-${a.fp}`, status: a.status === 'running' ? 'changed' as const : a.status === 'queued' ? 'pending' as const : a.status })) }
           : m)));
       }
     } catch { /* ignore */ }
@@ -424,10 +455,30 @@ export function NovaChat() {
                           key={a.id}
                           card={a}
                           locked={busy && i === messages.length - 1}
-                          onConfirm={() => { if (a.status === 'pending') void runAction(a); }}
+                          onConfirm={() => { if (a.status === 'pending') enqueue([a]); }}
                           onCancel={() => { if (a.status === 'pending' && !startedRef.current.has(a.id)) setStatus(a.id, 'cancelled'); }}
                         />
                       ))}
+                      {/* Several cards waiting → one tap approves them all; they still save one by one, in order. */}
+                      {(() => {
+                        const waiting = (m.actions ?? []).filter((a) => a.status === 'pending');
+                        if (waiting.length < 2) return null;
+                        const locked = busy && i === messages.length - 1;
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 ring-1 ring-indigo-200 dark:ring-indigo-800 px-3 py-2.5">
+                            <button onClick={() => enqueue(waiting)} disabled={locked} className="min-h-11 disabled:opacity-50 px-4 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500">
+                              {t('advisor.actionConfirmAll', { n: waiting.length })}
+                            </button>
+                            <button
+                              onClick={() => { for (const a of waiting) if (!startedRef.current.has(a.id)) setStatus(a.id, 'cancelled'); }}
+                              disabled={locked}
+                              className="min-h-11 disabled:opacity-50 px-4 rounded-xl bg-white dark:bg-slate-800 ring-1 ring-slate-200 dark:ring-slate-600 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-indigo-500"
+                            >
+                              {t('advisor.actionCancelAll')}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 ),

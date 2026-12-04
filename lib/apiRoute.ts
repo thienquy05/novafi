@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { auth } from '@/lib/auth';
 import { cachedOrFetch } from '@/lib/cache';
 import { batchGetDashboardData, type DashboardData } from '@/lib/sheets';
+import { withWriteLock } from '@/lib/writeLock';
 
 /**
  * Shared API-route helpers.
@@ -40,8 +41,8 @@ export function parseWriteVersion(value: string | undefined): number {
 /**
  * Wrap a route handler so it only runs with a valid session. The handler
  * receives the non-null accessToken/spreadsheetId (and the request), removing
- * the repeated auth + 401 guard from every handler. Successful writes stamp the
- * write-version cookie.
+ * the repeated auth + 401 guard from every handler. Writes (non-GET) are serialized
+ * per spreadsheet, and successful ones stamp the write-version cookie.
  */
 export function withSession(
   handler: (ctx: SessionCtx) => Promise<NextResponse> | NextResponse,
@@ -51,8 +52,11 @@ export function withSession(
     if (!session?.accessToken) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const res = await handler({ accessToken: session.accessToken, spreadsheetId: session.spreadsheetId, req });
-    if (req.method !== 'GET' && req.method !== 'HEAD' && res.ok) {
+    const ctx = { accessToken: session.accessToken, spreadsheetId: session.spreadsheetId, req };
+    const isWrite = req.method !== 'GET' && req.method !== 'HEAD';
+    // Writes to one spreadsheet run one at a time (see lib/writeLock.ts); reads never wait.
+    const res = isWrite ? await withWriteLock(session.spreadsheetId, () => handler(ctx)) : await handler(ctx);
+    if (isWrite && res.ok) {
       res.cookies.set(WRITE_VERSION_COOKIE, String(Date.now()), {
         path: '/',
         sameSite: 'lax',

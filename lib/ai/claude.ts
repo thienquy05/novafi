@@ -5,12 +5,50 @@ import { MAX_TURNS, MAX_USER_CHARS } from '@/lib/ai/shared';
 // Server-only Claude client for the Nova advisor + smart text. Returns null when
 // ANTHROPIC_API_KEY is unset so every AI surface degrades to the template copy.
 
-export const ADVISOR_MODEL = 'claude-sonnet-5-5';
+/**
+ * Which model Nova runs on — nothing is hard-coded to one release:
+ *   1. NOVA_MODEL in the environment, when set (pin a model without a code change);
+ *   2. otherwise the newest model of Anthropic's default tier (MODEL_FAMILY), read
+ *      from the Models API and remembered for a day, so a new release is picked up
+ *      on its own;
+ *   3. PINNED_MODEL when that lookup fails — and for the rest of the day when a
+ *      freshly released model rejects our request shape (see rejectModel).
+ */
+export const PINNED_MODEL = 'claude-opus-5-5';
+const MODEL_FAMILY = /^claude-opus-\d/;
+const MODEL_TTL_MS = 24 * 60 * 60 * 1000;
+let chosen: { model: string; until: number } | null = null;
+
+export async function resolveModel(api: Anthropic, now = Date.now()): Promise<string> {
+  const pinned = process.env.NOVA_MODEL?.trim();
+  if (pinned) return pinned;
+  if (chosen && now < chosen.until) return chosen.model;
+  let model = PINNED_MODEL;
+  try {
+    let newest = 0;
+    for await (const m of api.models.list()) {
+      const created = Date.parse(m.created_at);
+      // "-fast" ids are separate deployments on some platforms, not a newer model.
+      if (MODEL_FAMILY.test(m.id) && !m.id.endsWith('-fast') && created > newest) { newest = created; model = m.id; }
+    }
+  } catch (err) {
+    console.error('[nova model]', err instanceof Error ? err.message : err);
+  }
+  chosen = { model, until: now + MODEL_TTL_MS };
+  return model;
+}
+
+/** An auto-picked model refused the request shape (a new release changed the API): use the known-good one for the rest of the day. Returns the model to retry with, or null when there is nothing better to try. */
+export function rejectModel(model: string, now = Date.now()): string | null {
+  if (model === PINNED_MODEL || process.env.NOVA_MODEL?.trim()) return null;
+  chosen = { model: PINNED_MODEL, until: now + MODEL_TTL_MS };
+  return PINNED_MODEL;
+}
 
 /**
- * Refusal fallback: if Sonnet 5.5's safeguards decline, the API re-runs the same
- * request on a fallback model it picks. Sonnet 5.5 accepts only this "default"
- * form (Claude API only), which is why the calls go through client.beta.messages.
+ * Refusal fallback: if the model's safeguards decline, the API re-runs the same
+ * request on a fallback model it picks ("default" form, Claude API only), which
+ * is why the calls go through client.beta.messages.
  */
 export const FALLBACK_PARAMS = {
   betas: ['server-side-fallback-2026-07-01'],
@@ -56,7 +94,9 @@ export function parseMessages(body: unknown): Anthropic.Beta.BetaMessageParam[] 
   return out;
 }
 
-const RATE_LIMIT = 30;
+// Chat requests per user per hour. Every message is one request, and so is each
+// typed "yes" — 30 ran out in the middle of a batch of changes.
+const RATE_LIMIT = 120;
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 // ponytail: per-process limiter — resets on restart and isn't shared across
 // serverless instances; move to a shared store (KV/Redis) if abuse matters.

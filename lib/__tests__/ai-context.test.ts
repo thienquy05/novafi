@@ -111,10 +111,10 @@ describe('chat guards', async () => {
     expect(parseMessages({ messages: Array.from({ length: 21 }, (_, i) => (i % 2 ? a('a') : u('u'))) })).toBeNull();
   });
 
-  it('rate-limits 30 requests per hour per key', () => {
+  it('rate-limits 120 requests per hour per key', () => {
     const t0 = 1_000_000;
-    for (let i = 0; i < 30; i++) expect(rateLimited('k', t0 + i)).toBe(false);
-    expect(rateLimited('k', t0 + 31)).toBe(true);
-    expect(rateLimited('k', t0 + 60 * 60 * 1000 + 30)).toBe(false);
+    for (let i = 0; i < 120; i++) expect(rateLimited('k', t0 + i)).toBe(false);
+    expect(rateLimited('k', t0 + 121)).toBe(true);
+    expect(rateLimited('k', t0 + 60 * 60 * 1000 + 120)).toBe(false);
   });
 });
