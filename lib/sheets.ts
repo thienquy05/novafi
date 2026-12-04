@@ -32,7 +32,9 @@ function realSheetsClient(accessToken: string) {
   auth.setCredentials({ access_token: accessToken });
   // Wrap so every Sheets API call transparently retries transient rate-limit /
   // network errors (see lib/retry.ts) — the main resilience win for scaling.
-  return withRetryProxy(google.sheets({ version: 'v4', auth }));
+  // 5 retries, 0.5s → 8s (≈15s in total): the Sheets quota is per MINUTE, so the
+  // old ≈2s of retries gave up while a burst of saves was still being throttled.
+  return withRetryProxy(google.sheets({ version: 'v4', auth }), { retries: 5, baseMs: 500 });
 }
 
 // ── Sheet-ID cache ──────────────────────────────────────────────────────────
@@ -315,7 +317,8 @@ export async function getTransactions(
     range: 'Transactions!A2:K',
     valueRenderOption: 'UNFORMATTED_VALUE',
   });
-  return (res.data.values ?? []).map(rowToTransaction);
+  // Blank rows (cells cleared by hand in the sheet) are not transactions.
+  return (res.data.values ?? []).filter((r) => r?.[0]).map(rowToTransaction);
 }
 
 function rowToTransaction(r: string[]): Transaction {
@@ -399,17 +402,7 @@ export async function updateTransaction(
   spreadsheetId: string,
   tx: Transaction
 ): Promise<void> {
-  await deleteRowById(accessToken, spreadsheetId, 'Transactions', tx.id, 'J');
-  const sheets = getSheetsClient(accessToken);
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Transactions!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [transactionRow(tx)],
-    },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Transactions', [transactionRow(tx)]);
 }
 
 // Retags the category cell (column F) of specific transactions in place. Used by
@@ -460,7 +453,10 @@ export async function getAccounts(
     // coming back as "$100.00" → NaN.
     valueRenderOption: 'UNFORMATTED_VALUE',
   });
-  return (res.data.values ?? []).map(rowToAccount);
+  // One account per id: a blank row is not an account, and a duplicated row
+  // (left by an old racing write) must never show up as a second account.
+  const seen = new Set<string>();
+  return (res.data.values ?? []).map(rowToAccount).filter((a) => a.id && !seen.has(a.id) && seen.add(a.id));
 }
 
 function rowToAccount(r: string[]): Account {
@@ -498,30 +494,24 @@ function rowToAccount(r: string[]): Account {
   };
 }
 
+function accountRow(account: Account): Row {
+  return [account.id, account.name, account.type, account.institution, account.balance, account.last4, account.color, account.createdAt, account.openingBalance ?? '', account.creditLimit ?? '', account.statementDay ?? '', account.apr ?? '', account.monthlyPayment ?? '', account.termMonths ?? '', account.paymentAccountId ?? '', account.minBalance ?? '', account.dueDay ?? '', account.minPayment ?? ''];
+}
+
 export async function upsertAccount(
   accessToken: string,
   spreadsheetId: string,
   account: Account
 ): Promise<void> {
-  await deleteRowById(accessToken, spreadsheetId, 'Accounts', account.id, 'P');
-  const sheets = getSheetsClient(accessToken);
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Accounts!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[account.id, account.name, account.type, account.institution, account.balance, account.last4, account.color, account.createdAt, account.openingBalance ?? '', account.creditLimit ?? '', account.statementDay ?? '', account.apr ?? '', account.monthlyPayment ?? '', account.termMonths ?? '', account.paymentAccountId ?? '', account.minBalance ?? '', account.dueDay ?? '', account.minPayment ?? '']],
-    },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Accounts', [accountRow(account)]);
 }
 
 /**
  * Persist only the accounts whose balance actually changed. `applyTransactionToBalances`
  * (lib/calculations) returns the SAME object reference for untouched accounts, so an
- * identity check decides what to write — avoiding needless Sheets writes. Shared by the
- * transactions / paychecks / loans / splits routes, which previously each hand-rolled
- * this identical loop.
+ * identity check decides what to write — avoiding needless Sheets writes. All changed
+ * accounts go out in ONE in-place write (a transfer touches two), shared by the
+ * transactions / paychecks / loans / splits / settle routes.
  */
 export async function persistChangedAccounts(
   accessToken: string,
@@ -529,11 +519,8 @@ export async function persistChangedAccounts(
   before: Account[],
   after: Account[],
 ): Promise<void> {
-  for (let i = 0; i < after.length; i++) {
-    if (after[i] !== before[i]) {
-      await upsertAccount(accessToken, spreadsheetId, after[i]);
-    }
-  }
+  const changed = after.filter((a, i) => a !== before[i]);
+  await upsertRowsById(accessToken, spreadsheetId, 'Accounts', changed.map(accountRow));
 }
 
 export async function deleteAccount(
@@ -583,17 +570,7 @@ export async function upsertGoal(
   const existing = await getGoals(accessToken, spreadsheetId);
   const maxPos = existing.reduce((m, g) => g.id !== goal.id ? Math.max(m, g.position ?? 0) : m, -1);
   const position = goal.position ?? maxPos + 1;
-  await deleteRowById(accessToken, spreadsheetId, 'Goals', goal.id, 'H');
-  const sheets = getSheetsClient(accessToken);
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Goals!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[goal.id, goal.name, goal.targetAmount, goal.currentAmount, goal.deadline, goal.icon, goal.linkedAccountId ?? '', position]],
-    },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Goals', [[goal.id, goal.name, goal.targetAmount, goal.currentAmount, goal.deadline, goal.icon, goal.linkedAccountId ?? '', position]]);
 }
 
 export async function reorderGoals(
@@ -689,25 +666,15 @@ export async function upsertBill(
   spreadsheetId: string,
   bill: Bill
 ): Promise<void> {
-  await deleteRowById(accessToken, spreadsheetId, 'Bills', bill.id, 'M');
-  const sheets = getSheetsClient(accessToken);
   const participants = bill.splitParticipants && bill.splitParticipants.length > 0
     ? JSON.stringify(bill.splitParticipants)
     : '';
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Bills!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[
+  await upsertRowsById(accessToken, spreadsheetId, 'Bills', [[
         bill.id, bill.name, bill.amount, bill.frequency, bill.nextDue,
         bill.account, bill.category, String(bill.isActive),
         bill.splitContactId ?? '', bill.splitAmount ?? '', participants,
         String(bill.variable ?? false), bill.loanAccountId ?? '',
-      ]],
-    },
-  });
+      ]]);
 }
 
 // ── Budgets ───────────────────────────────────────────────────────────────────
@@ -750,17 +717,7 @@ export async function upsertBudget(
   const existing = await getBudgets(accessToken, spreadsheetId);
   const maxPos = existing.reduce((m, b) => b.id !== budget.id ? Math.max(m, b.position ?? 0) : m, -1);
   const position = budget.position ?? maxPos + 1;
-  await deleteRowById(accessToken, spreadsheetId, 'Budgets', budget.id, 'E');
-  const sheets = getSheetsClient(accessToken);
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Budgets!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[budget.id, budget.category, budget.amount, budget.period, position]],
-    },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Budgets', [[budget.id, budget.category, budget.amount, budget.period, position]]);
 }
 
 // Write MANY budgets in one shot. `upsertBudget` costs 3 Sheets calls per row
@@ -886,14 +843,7 @@ export async function upsertContact(
 ): Promise<void> {
   const sheets = getSheetsClient(accessToken);
   await ensureSheet(sheets, spreadsheetId, 'Contacts', CONTACTS_HEADER);
-  await deleteRowById(accessToken, spreadsheetId, 'Contacts', contact.id, 'C');
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Contacts!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: { values: [[contact.id, contact.name, contact.createdAt]] },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Contacts', [[contact.id, contact.name, contact.createdAt]]);
 }
 
 export async function deleteContact(
@@ -948,23 +898,25 @@ export async function upsertSplit(
 ): Promise<void> {
   const sheets = getSheetsClient(accessToken);
   await ensureSheet(sheets, spreadsheetId, 'Splits', SPLITS_HEADER);
-  await deleteRowById(accessToken, spreadsheetId, 'Splits', split.id, 'O');
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Splits!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[
-        split.id, split.billId, split.billName, split.contactId, split.contactName,
-        split.amount, split.category, split.account, split.date,
-        String(split.settled), split.settledDate,
-        split.frontedTxId ?? '', split.settleTxId ?? '',
-        split.repaidAmount ?? 0, (split.repaymentTxIds ?? []).join('|'),
-        split.myShareTxId ?? '',
-      ]],
-    },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Splits', [splitRow(split)]);
+}
+
+function splitRow(split: Split): Row {
+  return [
+    split.id, split.billId, split.billName, split.contactId, split.contactName,
+    split.amount, split.category, split.account, split.date,
+    String(split.settled), split.settledDate,
+    split.frontedTxId ?? '', split.settleTxId ?? '',
+    split.repaidAmount ?? 0, (split.repaymentTxIds ?? []).join('|'),
+    split.myShareTxId ?? '',
+  ];
+}
+
+/** Several splits in one in-place write (bulk settle). */
+export async function upsertSplits(accessToken: string, spreadsheetId: string, splits: Split[]): Promise<void> {
+  if (splits.length === 0) return;
+  await ensureSheet(getSheetsClient(accessToken), spreadsheetId, 'Splits', SPLITS_HEADER);
+  await upsertRowsById(accessToken, spreadsheetId, 'Splits', splits.map(splitRow));
 }
 
 export async function deleteSplit(
@@ -1032,14 +984,7 @@ export async function upsertFunding(
 ): Promise<void> {
   const sheets = getSheetsClient(accessToken);
   await ensureSheet(sheets, spreadsheetId, 'Funding', FUNDING_HEADER);
-  await deleteRowById(accessToken, spreadsheetId, 'Funding', funding.id, 'K');
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Funding!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[
+  await upsertRowsById(accessToken, spreadsheetId, 'Funding', [[
         funding.id, funding.description, funding.account, funding.date,
         JSON.stringify(funding.participants ?? []),
         funding.totalContributed, funding.spent,
@@ -1050,9 +995,7 @@ export async function upsertFunding(
         JSON.stringify(funding.contributions ?? []),
         JSON.stringify(funding.reimbursements ?? []),
         funding.autoSplit ? 'true' : '',
-      ]],
-    },
-  });
+      ]]);
 }
 
 export async function deleteFunding(
@@ -1106,21 +1049,23 @@ export async function upsertLoan(
 ): Promise<void> {
   const sheets = getSheetsClient(accessToken);
   await ensureSheet(sheets, spreadsheetId, 'Loans', LOANS_HEADER);
-  await deleteRowById(accessToken, spreadsheetId, 'Loans', loan.id, 'M');
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: 'Loans!A1',
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[
-        loan.id, loan.direction, loan.contactId, loan.contactName, loan.account,
-        loan.principal, loan.repaidAmount, loan.date, loan.note,
-        String(loan.settled), loan.settledDate, loan.principalTxId,
-        (loan.repaymentTxIds ?? []).join('|'), loan.category ?? '', loan.groupId ?? '',
-      ]],
-    },
-  });
+  await upsertRowsById(accessToken, spreadsheetId, 'Loans', [loanRow(loan)]);
+}
+
+function loanRow(loan: Loan): Row {
+  return [
+    loan.id, loan.direction, loan.contactId, loan.contactName, loan.account,
+    loan.principal, loan.repaidAmount, loan.date, loan.note,
+    String(loan.settled), loan.settledDate, loan.principalTxId,
+    (loan.repaymentTxIds ?? []).join('|'), loan.category ?? '', loan.groupId ?? '',
+  ];
+}
+
+/** Several loans in one in-place write (bulk settle). */
+export async function upsertLoans(accessToken: string, spreadsheetId: string, loans: Loan[]): Promise<void> {
+  if (loans.length === 0) return;
+  await ensureSheet(getSheetsClient(accessToken), spreadsheetId, 'Loans', LOANS_HEADER);
+  await upsertRowsById(accessToken, spreadsheetId, 'Loans', loans.map(loanRow));
 }
 
 export async function deleteLoan(
@@ -1566,6 +1511,68 @@ export async function deleteAllData(
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+type Row = (string | number | boolean)[];
+
+/**
+ * Insert-or-update rows by their id (column A), IN PLACE.
+ *
+ * Every upsert used to be "delete the row, then append it again": two writes that
+ * each resolve a row NUMBER first. Two saves running at the same time (several
+ * paybacks fired together) could therefore delete the wrong row and append the
+ * same record twice — that is how one account ended up listed twice. Here an
+ * existing row is overwritten where it sits and only new ids are appended, so no
+ * row ever moves, a record can't be lost between the delete and the append, and
+ * any number of rows costs one read plus at most two writes (less Sheets quota).
+ * A row found more than once is healed: the first copy is updated, the rest go.
+ * Rows must be full width (blank cells as ''), so a shorter value never leaves a
+ * stale cell behind.
+ */
+async function upsertRowsById(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  rows: Row[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const sheets = getSheetsClient(accessToken);
+  const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${sheetName}!A2:A` });
+  const ids = (res.data.values ?? []).map((r) => r?.[0]);
+
+  const updates: { range: string; values: Row[] }[] = [];
+  const appends: Row[] = [];
+  const duplicates = new Set<number>();
+  for (const row of rows) {
+    const id = row[0];
+    const first = id === '' ? -1 : ids.indexOf(id);
+    if (first === -1) { appends.push(row); continue; }
+    updates.push({ range: `${sheetName}!A${first + 2}`, values: [row] }); // data starts at sheet row 2
+    for (let i = first + 1; i < ids.length; i++) if (ids[i] === id) duplicates.add(i);
+  }
+
+  if (updates.length) {
+    await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: 'RAW', data: updates } });
+  }
+  if (duplicates.size) {
+    const sheetId = await getSheetId(sheets, spreadsheetId, sheetName);
+    if (sheetId !== null) {
+      // Bottom-up, so deleting one row never shifts the next one to delete.
+      const requests = [...duplicates].sort((a, b) => b - a).map((i) => ({
+        deleteDimension: { range: { sheetId, dimension: 'ROWS', startIndex: i + 1, endIndex: i + 2 } },
+      }));
+      await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+    }
+  }
+  if (appends.length) {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId,
+      range: `${sheetName}!A1`,
+      valueInputOption: 'RAW',
+      insertDataOption: 'INSERT_ROWS',
+      requestBody: { values: appends },
+    });
+  }
+}
 
 async function deleteRowById(
   accessToken: string,

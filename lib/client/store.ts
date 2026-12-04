@@ -256,30 +256,53 @@ function invalidateDerivedWarnings(): void {
  * drop the client read-cache so the next navigation refetches fresh data — and
  * bust the badge/notification caches so their bells refetch too. Read navigation
  * between sections stays cache-served; a write is the only thing that busts it.
+ * The same guard queues those writes so they reach the server one at a time.
  * Idempotent and browser-only.
  */
 let guardInstalled = false;
+/** Tail of the browser's write queue (see installCacheInvalidation). */
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+/** A mutating call to our own API. The Nova chat stream is a POST but writes nothing; auth is NextAuth's. */
+function isApiWrite(method: string, url: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return false;
+  const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+  return path.startsWith('/api/') && !path.startsWith('/api/auth') && path !== '/api/advisor';
+}
+
 export function installCacheInvalidation(): void {
   if (guardInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') return;
   guardInstalled = true;
   const orig = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const res = await orig(input, init);
+    let write = false;
     try {
       const method = (
         init?.method ??
         (typeof input === 'object' && input instanceof Request ? input.method : 'GET')
       ).toUpperCase();
-      if (res.ok && method !== 'GET' && method !== 'HEAD') {
-        const url =
-          typeof input === 'string' ? input
-          : input instanceof URL ? input.href
-          : input.url;
-        if (url.includes('/api/') && !url.includes('/api/auth')) {
-          invalidateClientCache();
-          invalidateDerivedWarnings();
-          window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT));
-        }
+      const url =
+        typeof input === 'string' ? input
+        : input instanceof URL ? input.href
+        : input.url;
+      write = isApiWrite(method, url);
+    } catch { /* bookkeeping must never break the request */ }
+    if (!write) return orig(input, init);
+
+    // Writes go out ONE AT A TIME, in the order they were made. Each save is
+    // several Google Sheets calls (ledger row, balances, the loan/split record);
+    // tapping "paid" on five rows quickly used to run five saves at once, which
+    // overwrote each other's balances and burst through the Sheets quota. Queued,
+    // every tap is kept and saved in turn — nothing is dropped or blocked.
+    const run = () => orig(input, init);
+    const mine = writeQueue.then(run, run);
+    writeQueue = mine.catch(() => undefined);
+    const res = await mine;
+    try {
+      if (res.ok) {
+        invalidateClientCache();
+        invalidateDerivedWarnings();
+        window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT));
       }
     } catch { /* cache bookkeeping must never break the request */ }
     return res;

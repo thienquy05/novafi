@@ -11,7 +11,7 @@ import {
 import { isRealPool, participantOverpaid, participantOwed, participantRepaid } from '@/lib/funding';
 import { isOneOffSplit, splitRemaining } from '@/lib/splits';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
-import type { Contact, Funding, Loan, Split } from '@/types';
+import type { Contact, Funding, Loan, Split, TrackedSubscription } from '@/types';
 
 // On-demand, read-only tools for the Nova chat. The always-sent snapshot stays
 // small (lib/ai/context.ts); Nova calls these only when a question needs more
@@ -25,6 +25,8 @@ import type { Contact, Funding, Loan, Split } from '@/types';
 
 export type ToolEnv = {
   data: DashboardData; fundings: Funding[]; loans: Loan[]; splits: Split[]; contacts: Contact[]; now: Date;
+  /** Tracked subscriptions (absent in older callers = none). */
+  subscriptions?: TrackedSubscription[];
   /** Side reads that failed (shown as a warning instead of silently reporting $0 owed). */
   unavailable?: string[];
 };
@@ -115,6 +117,14 @@ export const ADVISOR_TOOLS = [
     name: 'accounts_and_tabs',
     description: 'Exact names to use in actions: the user\'s accounts (name, type, balance), expense and income categories, and group tabs (name, kind, open tab or not, archived, spent, each person\'s share, paid back, still owes, to refund). Call before an action when you are not sure of a name.',
     input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_records',
+    description: 'The user\'s saved records with the exact names/ids the record actions need: bills (amount, frequency, next due, account, who shares it), budgets, goals, tracked subscriptions, people (the contacts used by loans and splits) and recent paychecks. Call before save_bill / pay_bill / set_budget / save_goal / save_subscription / save_person / delete_record when you are not sure of a name.',
+    input_schema: {
+      type: 'object',
+      properties: { kind: { type: 'string', enum: ['bills', 'budgets', 'goals', 'subscriptions', 'people', 'paychecks'], description: 'Omit for all of them.' } },
+    },
   },
   {
     name: 'cash_flow_outlook',
@@ -344,6 +354,30 @@ function accountsAndTabs(env: ToolEnv) {
   };
 }
 
+function listRecords(env: ToolEnv, input: Record<string, unknown>) {
+  const d = env.data;
+  const acct = new Map(d.accounts.map((a) => [a.id, maskDigits(a.name)]));
+  const person = new Map(env.contacts.map((c) => [c.id, c.name]));
+  const all = {
+    bills: () => d.bills.slice(0, 60).map((b) => ({
+      id: b.id, name: maskDigits(b.name), amount: usd2(b.amount), frequency: b.frequency, nextDue: b.nextDue, account: acct.get(b.account) ?? '', category: b.category, active: b.isActive,
+      ...(b.variable ? { estimate: true } : {}),
+      ...(b.loanAccountId ? { paysLoan: acct.get(b.loanAccountId) ?? '' } : {}),
+      ...(b.splitParticipants?.length || b.splitContactId ? { sharedWith: (b.splitParticipants?.length ? b.splitParticipants : [{ contactId: b.splitContactId ?? '', amount: b.splitAmount ?? 0 }]).map((x) => ({ person: person.get(x.contactId) ?? '', owes: usd2(x.amount) })) } : {}),
+    })),
+    budgets: () => d.budgets.map((b) => ({ category: b.category, amount: usd2(b.amount), period: b.period })),
+    goals: () => d.goals.map((g) => ({ id: g.id, name: maskDigits(g.name), target: usd2(g.targetAmount), saved: usd2(g.currentAmount), deadline: g.deadline, ...(g.linkedAccountId ? { linkedAccount: acct.get(g.linkedAccountId) ?? '' } : {}) })),
+    subscriptions: () => (env.subscriptions ?? []).slice(0, 60).map((s) => ({ id: s.id, merchant: maskDigits(s.merchant), amount: usd2(s.amount), frequency: s.frequency, startDate: s.startDate, category: s.category, account: acct.get(s.account) ?? '', active: s.isActive })),
+    people: () => env.contacts.slice(0, 80).map((c) => c.name),
+    paychecks: () => [...d.paychecks].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12).map((p) => ({ id: p.id, date: p.date, received: usd2(p.grossAmount + (p.gratuityAmount || 0)), tips: usd2(p.gratuityAmount || 0), depositedTo: acct.get(p.notes) ?? '' })),
+  };
+  const kind = Object.keys(all).find((k) => k === input.kind) as keyof typeof all | undefined;
+  return {
+    ...(kind ? { [kind]: all[kind]() } : Object.fromEntries(Object.entries(all).map(([k, f]) => [k, f()]))),
+    ...(env.unavailable?.length ? { warning: `could not read ${env.unavailable.join(', ')}` } : {}),
+  };
+}
+
 /** Runs one tool; always returns a compact JSON string (errors included) so a bad call never breaks the chat. */
 export function runAdvisorTool(name: string, input: unknown, env: ToolEnv): string {
   const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -357,6 +391,7 @@ export function runAdvisorTool(name: string, input: unknown, env: ToolEnv): stri
       case 'find_transactions': return JSON.stringify(findTransactions(env, args));
       case 'cash_flow_outlook': return JSON.stringify(cashFlowOutlook(env));
       case 'accounts_and_tabs': return JSON.stringify(accountsAndTabs(env));
+      case 'list_records': return JSON.stringify(listRecords(env, args));
       default: return JSON.stringify({ error: 'unknown_tool' });
     }
   } catch {

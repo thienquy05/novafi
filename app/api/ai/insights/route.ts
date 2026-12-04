@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import type Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk';
 import { withSession } from '@/lib/apiRoute';
 import { cachedOrFetch, getCache, invalidateCache } from '@/lib/cache';
-import { ADVISOR_MODEL, FALLBACK_PARAMS, advisorPersona, getClaude, languageName } from '@/lib/ai/claude';
+import { FALLBACK_PARAMS, advisorPersona, getClaude, languageName, rejectModel, resolveModel } from '@/lib/ai/claude';
 import { loadAdvisorInputs } from '@/lib/ai/load';
 import { materialFingerprint, type AdvisorContext } from '@/lib/ai/context';
 import { TIP_PAGES, type SmartText } from '@/lib/ai/shared';
@@ -63,9 +63,9 @@ async function generate(client: Anthropic, lang: Language, insights: Insight[], 
     },
   };
 
-  const res = await client.beta.messages.create({
+  const ask = (model: string) => client.beta.messages.create({
     ...FALLBACK_PARAMS,
-    model: ADVISOR_MODEL,
+    model,
     max_tokens: 4000,
     output_config: { effort: 'low', format: { type: 'json_schema', schema } },
     system: `${advisorPersona()}\nWrite in ${languageName(lang)}.`,
@@ -79,6 +79,13 @@ async function generate(client: Anthropic, lang: Language, insights: Insight[], 
         ].join('\n\n'),
       },
     ],
+  });
+  const model = await resolveModel(client);
+  // A freshly released model the auto-pick chose may not accept this request shape: use the known-good one.
+  const res = await ask(model).catch((err) => {
+    const retryWith = err instanceof Anthropic.BadRequestError || err instanceof Anthropic.NotFoundError ? rejectModel(model) : null;
+    if (!retryWith) throw err;
+    return ask(retryWith);
   });
 
   if (res.stop_reason !== 'end_turn') throw new Error(`stop_reason ${res.stop_reason}`);

@@ -10,44 +10,36 @@ import {
 } from '@/lib/funding';
 import { buildLoanTx } from '@/lib/loans';
 import { buildSplitTx, splitRemaining } from '@/lib/splits';
-import { fold, nameMatches, type ToolEnv } from '@/lib/ai/tools';
-import { NOTE_MARK } from '@/lib/ai/shared';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
-import type { Account, Funding, FundingParticipant, Language, Loan, Split, Transaction } from '@/types';
+import { fold, nameMatches } from '@/lib/ai/tools';
+import {
+  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, pickByName, str, ymd,
+  type ActionEnv, type ActionRequest, type Ctx, type Draft, type PlanResult,
+} from '@/lib/ai/actionCore';
+import { RECORD_PLANNERS, RECORD_TOOLS } from '@/lib/ai/actions-records';
 
-// Nova's WRITE actions (phase 1: transactions, transfers, group tabs, loan/split
-// paybacks). Nova never writes directly: a tool call only PLANS. planAction()
+export type { ActionEnv, ActionPath, ActionPlan, ActionRequest, PlanResult } from '@/lib/ai/actionCore';
+import { NOTE_MARK } from '@/lib/ai/shared';
+import type { Funding, FundingParticipant, Loan, Split, Transaction } from '@/types';
+
+// Nova's WRITE actions: transactions, transfers, group tabs and loan/split
+// paybacks here; bills, budgets, goals, accounts, paychecks, subscriptions,
+// people and bulk paybacks in lib/ai/actions-records.ts. Nova never writes directly: a tool call only PLANS. planAction()
 // validates the input against the user's data and returns a preview (title +
 // lines) and the exact request one of the existing write routes would get from
 // the manual UI — so balances, linked records and caches follow the same code
 // path as a tap in the app. The chat shows the plan as a card; the client runs it
 // through /api/advisor/execute, which re-plans against fresh data and refuses if
-// the fingerprint changed ("what you saw is what runs"). Risky plans (deletes,
-// anything touching several people or accounts, re-splits, refunds) wait for the
-// user's Confirm; a clear simple one runs straight away.
+// the fingerprint changed ("what you saw is what runs"). EVERY plan waits for the
+// user's OK — the Confirm button on its card, or a typed "yes" to the reply that
+// proposed it — and cards run one after another, never in parallel.
 
-export type ActionEnv = ToolEnv & { lang: Language };
-export type ActionPath = '/api/transactions' | '/api/funding' | '/api/loans' | '/api/splits';
-export type ActionRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: ActionPath; body: unknown };
-export type ActionPlan = { tool: string; title: string; lines: string[]; risky: boolean; request: ActionRequest; fp: string };
-export type PlanResult = { ok: true; plan: ActionPlan } | { ok: false; error: string; options?: string[] };
 
-class PlanError extends Error {
-  constructor(message: string, public options?: string[]) { super(message); }
-}
 
-const CONFIRM_FIRST = {
-  type: 'boolean',
-  description: 'true when you had to assume something the user did not say (account, amount, person, date): the user then sees a summary and must OK it. Risky actions, and any account, tab or person name that is not typed exactly, always wait for OK anyway.',
-} as const;
-const DATE = { type: 'string', description: 'YYYY-MM-DD; default today.' } as const;
-const TAB = { type: 'string', description: 'Group tab name (or its start), as listed by accounts_and_tabs.' } as const;
-const ACCOUNT = (what: string) => ({ type: 'string', description: `${what} — account name as listed by accounts_and_tabs.` }) as const;
 
 export const ACTION_TOOLS = [
   {
     name: 'add_transaction',
-    description: 'Record a new expense or income ("I spent $24 on lunch with Chase"). Runs straight away when clear.',
+    description: 'Record a new expense or income ("I spent $24 on lunch with Chase").',
     input_schema: {
       type: 'object',
       properties: {
@@ -175,6 +167,7 @@ export const ACTION_TOOLS = [
       required: ['person', 'amount'],
     },
   },
+  ...RECORD_TOOLS,
 ] satisfies Anthropic.Beta.BetaTool[];
 
 const ACTION_NAMES = new Set<string>(ACTION_TOOLS.map((a) => a.name));
@@ -182,59 +175,6 @@ export const isActionTool = (name: unknown): name is string => typeof name === '
 
 // ── Input helpers ─────────────────────────────────────────────────────────────
 
-const str = (v: unknown, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-function amountOf(v: unknown, field = 'amount'): number {
-  const n = roundCents(Number(v));
-  if (!Number.isFinite(n) || n <= 0 || n > 10_000_000) throw new PlanError(`${field} must be a positive number`);
-  return n;
-}
-
-function dateOf(v: unknown, env: ActionEnv): string {
-  if (v == null || v === '') return ymd(env.now);
-  const s = str(v, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw new PlanError('date must be YYYY-MM-DD');
-  return s;
-}
-
-/** Set when a name was matched loosely (word prefix, not the exact name): the plan then waits for the user's OK. */
-type Flags = { loose: boolean };
-
-/** One match by exact (accent/case-folded) name, else a unique word-prefix match (flagged as loose); otherwise list the options. */
-function pickByName<T>(items: T[], name: (x: T) => string, query: string, what: string, flags: Flags): T {
-  const q = fold(query);
-  if (!q) throw new PlanError(`${what} is required`, items.map(name).slice(0, 30));
-  const exact = items.filter((x) => fold(name(x)) === q);
-  if (exact.length === 1) return exact[0];
-  // Word-prefix only ("quy" ~ "Quý Phạm"); never a substring, so "An" can't land on "Lan".
-  const loose = exact.length ? exact : items.filter((x) => nameMatches(name(x), query));
-  if (loose.length === 1) {
-    flags.loose = true;
-    return loose[0];
-  }
-  throw new PlanError(loose.length ? `${what} "${query}" is ambiguous` : `no ${what} matching "${query}"`, (loose.length ? loose : items).map(name).slice(0, 30));
-}
-
-function accountOf(c: Ctx, query: unknown, what = 'account'): Account {
-  const usable = c.env.data.accounts.filter((a) => a.type !== 'pool');
-  const q = str(query);
-  const byId = usable.find((a) => a.id === q);
-  // Not the exact name ("chase" → "Chase Checking")? The card shows what was found and waits for the user's OK.
-  return byId ?? pickByName(usable, (a) => a.name, q, what, c.flags);
-}
-
-function categoryOf(env: ActionEnv, type: 'expense' | 'income', query: unknown): string {
-  const s = env.data.settings;
-  const list = type === 'expense'
-    ? [...EXPENSE_CATEGORIES, ...(s.customExpenseCategories ?? [])].filter((c) => !(s.hiddenExpenseCategories ?? []).includes(c))
-    : [...INCOME_CATEGORIES, ...(s.customIncomeCategories ?? [])].filter((c) => !(s.hiddenIncomeCategories ?? []).includes(c));
-  const q = str(query, 60);
-  if (!q) return type === 'expense' ? 'Other' : 'Other Income';
-  const hit = list.find((c) => fold(c) === fold(q));
-  if (!hit) throw new PlanError(`unknown ${type} category "${q}"`, list);
-  return hit;
-}
 
 function tabOf(c: Ctx, query: unknown): Funding {
   const { env } = c;
@@ -276,13 +216,16 @@ function knownStrings(env: ActionEnv): Set<string> {
     for (const p of f.participants) if (p.id) s.add(p.id);
     for (const r of f.repayments) s.add(r.id);
   }
-  for (const l of env.loans) s.add(l.id);
-  for (const x of env.splits) s.add(x.id);
+  for (const l of env.loans) { s.add(l.id); if (l.groupId) s.add(l.groupId); }
+  for (const x of env.splits) { s.add(x.id); s.add(x.billId); }
+  const d = env.data;
+  for (const x of [...d.bills, ...d.budgets, ...d.goals, ...d.paychecks, ...env.contacts, ...(env.subscriptions ?? [])]) s.add(x.id);
+  for (const x of env.contacts) if (x.createdAt) s.add(x.createdAt);
   return s;
 }
 
 /** `guard` = extra current data the request doesn't carry (e.g. the row a delete removes), so a change to it also changes the fingerprint. */
-export function fingerprint(tool: string, request: ActionRequest, known: Set<string>, guard?: unknown): string {
+export function fingerprint(tool: string, request: ActionRequest | ActionRequest[], known: Set<string>, guard?: unknown): string {
   const norm = JSON.stringify({ request, guard: guard ?? null }, (_k, v) =>
     typeof v === 'string' && !known.has(v) && (GEN_ID.test(v) || ISO.test(v)) ? '#new' : v);
   return createHash('sha256').update(`${tool}\n${norm}`).digest('hex').slice(0, 12);
@@ -290,8 +233,6 @@ export function fingerprint(tool: string, request: ActionRequest, known: Set<str
 
 // ── Planners ──────────────────────────────────────────────────────────────────
 
-type Draft = Omit<ActionPlan, 'fp' | 'tool'> & { guard?: unknown };
-type Ctx = { env: ActionEnv; flags: Flags; tr: (k: string, p?: Record<string, string | number>) => string; money: (n: number) => string; acct: (id: string) => string };
 
 function addTransaction(c: Ctx, i: Record<string, unknown>): Draft {
   const type = i.type === 'income' ? 'income' : i.type === 'expense' ? 'expense' : null;
@@ -621,7 +562,11 @@ const PLANNERS: Record<string, (c: Ctx, i: Record<string, unknown>) => Draft> = 
   group_tab_people: tabPeople,
   group_tab_archive: tabArchive,
   record_payback: recordPayback,
+  ...RECORD_PLANNERS,
 };
+
+/** Most writes one plan may carry (each is one call to a write route, run in order). */
+const MAX_REQUESTS = 40;
 
 /** Validate an action against the user's data and build its preview + write request. Never throws. */
 export function planAction(tool: string, input: unknown, env: ActionEnv): PlanResult {
@@ -637,9 +582,12 @@ export function planAction(tool: string, input: unknown, env: ActionEnv): PlanRe
     acct: (id) => accountName.get(id) ?? (id ? id : '—'),
   };
   try {
-    const { guard, ...d } = planner(ctx, args);
-    // A name matched only by its start (not exactly) waits for the user's OK too.
-    return { ok: true, plan: { ...d, risky: d.risky || ctx.flags.loose, tool, fp: fingerprint(tool, d.request, knownStrings(env), guard) } };
+    const d = planner(ctx, args);
+    const requests = d.requests ?? [d.request];
+    if (!requests.length || requests.length > MAX_REQUESTS) throw new PlanError('that is too much for one action; split it into smaller ones');
+    // One request keeps its plain fingerprint; several are fingerprinted together, in order.
+    const fp = fingerprint(tool, requests.length === 1 ? requests[0] : requests, knownStrings(env), d.guard);
+    return { ok: true, plan: { title: d.title, lines: d.lines, risky: d.risky || ctx.flags.loose, request: requests[0], requests, tool, fp } };
   } catch (e) {
     if (e instanceof PlanError) return { ok: false, error: e.message, ...(e.options?.length ? { options: e.options } : {}) };
     console.error('[nova action]', tool, e);
@@ -657,7 +605,7 @@ export function pendingFingerprints(previousAssistant: string | undefined): Set<
   return new Set([...(previousAssistant ?? '').matchAll(re)].map((m) => m[1]));
 }
 
-/** The user's latest message reads as a yes (English / Vietnamese). Only then does a re-planned pending action skip the card. */
+/** The user's latest message reads as a yes (English / Vietnamese). Only then does a re-planned pending action run without another tap. */
 export function looksLikeApproval(text: string): boolean {
   const t = fold(text).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   const words = t ? t.split(' ').length : 0;
