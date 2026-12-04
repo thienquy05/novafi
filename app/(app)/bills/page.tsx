@@ -842,7 +842,7 @@ export default function BillsPage() {
       <div className="grid grid-cols-3 gap-3">
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.monthly')}</p>
-          <FitText maxSize={24} minSize={13} className="font-extrabold text-slate-900 dark:text-slate-100 mt-1.5">{formatCurrency(monthlyTotal)}</FitText>
+          <FitText loading={loading} maxSize={24} minSize={13} className="font-extrabold text-slate-900 dark:text-slate-100 mt-1.5">{formatCurrency(monthlyTotal)}</FitText>
           {/* The total sums YOUR share of split bills while each row headlines the
               full amount — say so, so the two numbers visibly reconcile. */}
           {activeBills.some((b) => billParticipants(b).length > 0) && (
@@ -851,11 +851,11 @@ export default function BillsPage() {
         </Card>
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('bills.active')}</p>
-          <FitText maxSize={24} minSize={13} className="font-extrabold text-indigo-600 dark:text-indigo-400 mt-1.5">{String(activeBills.length)}</FitText>
+          <FitText loading={loading} maxSize={24} minSize={13} className="font-extrabold text-indigo-600 dark:text-indigo-400 mt-1.5">{String(activeBills.length)}</FitText>
         </Card>
         <Card className={`p-4 sm:p-5 min-w-0 ${overdueBills.length > 0 ? 'border-rose-200 dark:border-rose-800/50' : upcomingCount > 0 ? 'border-amber-200 dark:border-amber-800/50' : ''}`}>
           <p className="stat-label text-slate-500 dark:text-slate-400">{overdueBills.length > 0 ? t('bills.overdue') : t('bills.dueSoon')}</p>
-          <FitText maxSize={24} minSize={13} className={`font-extrabold mt-1.5 ${overdueBills.length > 0 ? 'text-rose-600 dark:text-rose-400' : upcomingCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'}`}>{String(overdueBills.length > 0 ? overdueBills.length : upcomingCount)}</FitText>
+          <FitText loading={loading} maxSize={24} minSize={13} className={`font-extrabold mt-1.5 ${overdueBills.length > 0 ? 'text-rose-600 dark:text-rose-400' : upcomingCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'}`}>{String(overdueBills.length > 0 ? overdueBills.length : upcomingCount)}</FitText>
         </Card>
       </div>
 
@@ -866,7 +866,8 @@ export default function BillsPage() {
             <p className="text-sm font-extrabold text-rose-700 dark:text-rose-300">{overdueBills.length === 1 ? t('bills.overdueCountOne') : t('bills.overdueCountMany', { n: overdueBills.length })}</p>
             <p className="text-xs text-rose-600 dark:text-rose-400 mt-0.5 font-medium truncate">{overdueBills.map((b) => b.name).join(' · ')}</p>
           </div>
-          <button onClick={openAdd} className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800/50 shrink-0">Mark Paid</button>
+          {/* Pays the most overdue bill; the banner then lists what's still overdue. */}
+          <button onClick={() => openPayModal(overdueBills.reduce((a, b) => (b.nextDue < a.nextDue ? b : a)))} className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-slate-700 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800/50 shrink-0 transition-colors">{t('bills.markPaid')}</button>
         </div>
       )}
 

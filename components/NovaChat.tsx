@@ -358,7 +358,7 @@ export function NovaChat() {
             onClick={() => setOpen(true)}
             aria-label={t('advisor.openChat')}
             title={t('advisor.openChat')}
-            className="fixed z-[55] right-4 bottom-[104px] md:right-6 md:bottom-6 flex items-center justify-center w-16 h-16 rounded-full bg-[#fff9ed] dark:bg-slate-800 shadow-lg shadow-slate-900/15 ring-1 ring-[#e6d6b5] dark:ring-slate-600 hover:bg-white dark:hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-500 tap-highlight-none"
+            className="fixed z-[55] right-4 bottom-[calc(var(--mnav-float)+0.25rem)] md:right-6 md:bottom-6 flex items-center justify-center w-16 h-16 rounded-full bg-[#fff9ed] dark:bg-slate-800 shadow-lg shadow-slate-900/15 ring-1 ring-[#e6d6b5] dark:ring-slate-600 hover:bg-white dark:hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-500 tap-highlight-none"
           >
             <NovaFace reaction={busy ? 'sparkle' : 'blink'} size={56} />
             {busy && <span className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-slate-800 motion-safe:animate-pulse" />}

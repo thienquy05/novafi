@@ -222,7 +222,7 @@ export default function PaychecksPage() {
           <Card key={label} className="min-w-0">
             <p className="stat-label text-slate-500 dark:text-slate-400">{label}</p>
             {/* FitText: large YTD totals shrink to fit the 2-column phone grid. */}
-            <FitText maxSize={30} minSize={14} className={`font-extrabold mt-2 tracking-tight ${color}`}>{formatCurrency(value)}</FitText>
+            <FitText loading={loading} maxSize={30} minSize={14} className={`font-extrabold mt-2 tracking-tight ${color}`}>{formatCurrency(value)}</FitText>
           </Card>
         ))}
       </div>

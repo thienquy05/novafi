@@ -510,15 +510,15 @@ export default function PlanningPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card className="min-w-0 p-4 sm:p-5">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.budgetedPerMonth')}</p>
-          <FitText maxSize={20} minSize={12} className={`font-extrabold text-slate-900 dark:text-slate-100 mt-1.5 tracking-tight`}>{formatCurrency(totalBudgeted)}</FitText>
+          <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold text-slate-900 dark:text-slate-100 mt-1.5 tracking-tight`}>{formatCurrency(totalBudgeted)}</FitText>
         </Card>
         <Card className="min-w-0 p-4 sm:p-5">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.spent')}</p>
-          <FitText maxSize={20} minSize={12} className={`font-extrabold mt-1.5 tracking-tight ${totalSpent > totalBudgeted ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'}`}>{formatCurrency(totalSpent)}</FitText>
+          <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold mt-1.5 tracking-tight ${totalSpent > totalBudgeted ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'}`}>{formatCurrency(totalSpent)}</FitText>
         </Card>
         <Card className="min-w-0 p-4 sm:p-5 border-emerald-100 dark:border-emerald-800/50">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('planning.goalsSaved')}</p>
-          <FitText maxSize={20} minSize={12} className={`font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tracking-tight`}>{formatCurrency(totalGoalSaved)}</FitText>
+          <FitText loading={loading} maxSize={20} minSize={12} className={`font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tracking-tight`}>{formatCurrency(totalGoalSaved)}</FitText>
           <p className="text-xs font-bold text-slate-400 dark:text-slate-500 mt-0.5 [overflow-wrap:anywhere]">of {formatCurrency(totalGoalTarget)}</p>
         </Card>
         <Card className={`p-4 sm:p-5 ${overBudgetCount > 0 ? 'border-rose-100 dark:border-rose-800/50' : ''}`}>

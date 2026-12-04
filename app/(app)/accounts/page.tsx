@@ -329,15 +329,15 @@ export default function AccountsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-indigo-100 dark:border-indigo-800/50 hover:border-indigo-200 dark:hover:border-indigo-800/50">
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.netWorth')}</p>
-          <FitText maxSize={28} minSize={13} className={`font-extrabold mt-2 ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(netWorth)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={13} className={`font-extrabold mt-2 ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(netWorth)}</FitText>
         </Card>
         <Card>
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.totalAssets')}</p>
-          <FitText maxSize={28} minSize={13} className="font-extrabold mt-2 text-slate-900 dark:text-slate-100">{formatCurrency(totalAssets)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={13} className="font-extrabold mt-2 text-slate-900 dark:text-slate-100">{formatCurrency(totalAssets)}</FitText>
         </Card>
         <Card>
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.totalDebt')}</p>
-          <FitText maxSize={28} minSize={13} className="font-extrabold mt-2 text-rose-600 dark:text-rose-400">{formatCurrency(totalDebt)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={13} className="font-extrabold mt-2 text-rose-600 dark:text-rose-400">{formatCurrency(totalDebt)}</FitText>
         </Card>
       </div>
 

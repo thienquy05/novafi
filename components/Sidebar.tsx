@@ -440,7 +440,7 @@ export function MobileNav() {
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', bounce: 0.1, duration: 0.38 }}
-            className="md:hidden fixed bottom-[96px] left-0 right-0 z-50 bg-white dark:bg-slate-800 rounded-t-3xl border-t border-slate-200 dark:border-slate-700 shadow-[0_-20px_60px_rgba(0,0,0,0.12)] px-4 pt-5 pb-6 max-h-[80vh] overflow-y-auto"
+            className="md:hidden fixed bottom-[calc(var(--mnav-top)+0.75rem)] left-0 right-0 z-50 bg-white dark:bg-slate-800 rounded-t-3xl border-t border-slate-200 dark:border-slate-700 shadow-[0_-20px_60px_rgba(0,0,0,0.12)] px-4 pt-5 pb-6 max-h-[80vh] overflow-y-auto"
           >
             <div className="w-10 h-1 bg-slate-200 dark:bg-slate-600 rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
@@ -510,7 +510,7 @@ export function MobileNav() {
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', bounce: 0.1, duration: 0.38 }}
-            className="md:hidden fixed bottom-[96px] left-0 right-0 z-50 bg-white dark:bg-slate-800 rounded-t-3xl border-t border-slate-200 dark:border-slate-700 shadow-[0_-20px_60px_rgba(0,0,0,0.12)] px-4 pt-5 pb-6 max-h-[70vh] overflow-y-auto"
+            className="md:hidden fixed bottom-[calc(var(--mnav-top)+0.75rem)] left-0 right-0 z-50 bg-white dark:bg-slate-800 rounded-t-3xl border-t border-slate-200 dark:border-slate-700 shadow-[0_-20px_60px_rgba(0,0,0,0.12)] px-4 pt-5 pb-6 max-h-[70vh] overflow-y-auto"
           >
             <div className="w-10 h-1 bg-slate-200 dark:bg-slate-600 rounded-full mx-auto mb-5" />
 
@@ -543,7 +543,7 @@ export function MobileNav() {
       </AnimatePresence>
 
       {/* Bottom bar: 2 nav · raised "+" · 1 nav · More */}
-      <nav className="md:hidden fixed bottom-4 left-4 right-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700/50 rounded-3xl px-2 py-2 flex items-center justify-around z-50 shadow-[0_12px_40px_rgba(0,0,0,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.5)]">
+      <nav className="md:hidden fixed bottom-[var(--mnav-bottom)] left-4 right-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700/50 rounded-3xl px-2 py-2 flex items-center justify-around z-50 shadow-[0_12px_40px_rgba(0,0,0,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.5)]">
         {primaryNav.slice(0, 2).map(renderBottomItem)}
 
         <QuickAddTransaction variant="navFab" />

@@ -1850,15 +1850,15 @@ export default function TransactionsPage() {
       <div className="grid grid-cols-3 gap-3">
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.income')}</p>
-          <p className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{formatCompact(totalIncome)}</p>
+          <p className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalIncome)}</p>
         </Card>
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('transactions.spending')}</p>
-          <p className="font-extrabold text-rose-600 dark:text-rose-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{formatCompact(totalExpense)}</p>
+          <p className="font-extrabold text-rose-600 dark:text-rose-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalExpense)}</p>
         </Card>
         <Card className="p-4 sm:p-5 min-w-0 border-indigo-100 dark:border-indigo-800/50">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.net')}</p>
-          <p className={`font-extrabold mt-1.5 text-base sm:text-lg wrap-anywhere ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCompact(totalIncome - totalExpense)}</p>
+          <p className={`font-extrabold mt-1.5 text-base sm:text-lg wrap-anywhere ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalIncome - totalExpense)}</p>
         </Card>
       </div>
 
