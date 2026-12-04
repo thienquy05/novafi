@@ -1217,6 +1217,9 @@
     "errorTitle": "Không thể tải giao dịch"
   },
   "settings": {
+    "unsaved": "Có thay đổi chưa lưu",
+    "resetDefaults": "Khôi phục mặc định",
+    "resetShort": "Đặt lại",
     "saveHint": "Thay đổi có hiệu lực sau khi bạn bấm {btn}.",
     "notifications": "Thông báo",
     "notificationsDesc": "Chọn những gì chuông cảnh báo. Được lưu vào tài khoản của bạn.",

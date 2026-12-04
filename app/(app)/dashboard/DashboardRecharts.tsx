@@ -87,9 +87,13 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
   const active = !isEmpty && activeIdx !== null ? cleanData[activeIdx] : null;
 
   return (
-    <div className="flex flex-col md:flex-row items-center gap-8 w-full">
+    // Side-by-side only when the CARD is wide (container query, not viewport):
+    // in the half-width dashboard slot the legend sits under the donut so
+    // category names get the full width instead of collapsing to "B…".
+    <div className="@container w-full">
+    <div className="flex flex-col @xl:flex-row items-center gap-6 @xl:gap-8 w-full">
       <div
-        className="w-full md:w-56 h-56 relative"
+        className="w-full @xl:w-56 h-56 relative shrink-0"
         role="img"
         aria-label={isEmpty ? t('charts.noExpenseData') : `${t('charts.total')}: ${formatCurrency(categoryTotal)}`}
       >
@@ -161,7 +165,7 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
                   className="w-3 h-3 rounded-full shrink-0"
                   style={{ backgroundColor: CATEGORY_COLORS[entry.name] ?? DEFAULT_COLOR }}
                 />
-                <span className="text-sm font-bold text-slate-700 dark:text-slate-300 flex-1 truncate">{tCategory(entry.name)}</span>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-300 flex-1 min-w-0 wrap-anywhere">{tCategory(entry.name)}</span>
                 <span className="text-xs text-slate-400 dark:text-slate-500 font-bold bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-md">{pct.toFixed(0)}%</span>
                 <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 min-w-20 shrink-0 text-right whitespace-nowrap tabular-nums">{formatCurrency(entry.value)}</span>
               </Link>
@@ -170,6 +174,7 @@ export function SpendingPieChart({ data, month }: { data: CategoryData[]; month?
           })
         )}
       </div>
+    </div>
     </div>
   );
 }

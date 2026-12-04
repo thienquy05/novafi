@@ -6,6 +6,11 @@ The single running log of NovaFi changes. **One file only** (`/memory.md` at the
 
 ---
 
+## 2026-12-04 — UI polish finish: spending legend, Settings unsaved marker (branch claude/lucid-lovelace-p5kp8t)
+- Dashboard "Spending this month" (`DashboardRecharts.tsx`): donut + legend sit side by side only when the CARD is ≥ 36rem (`@container` / `@xl:` container query, not the viewport). In the half-width desktop slot the legend now goes under the donut and category names wrap (were truncated to "B…", "G…" at 1440px).
+- Settings: Save shows an amber "unsaved changes" dot (sr-only label `settings.unsaved`) whenever the form differs from what was last loaded/saved (`savedJson`). A failed save used to flash "Saved" anyway — it now checks `res.ok`, toasts `settings.saveError` and keeps the dot. "Reset Defaults"/"Reset" localized (`settings.resetDefaults|resetShort`, en + vi).
+- Verified in mock mode (Playwright, 1440px): legend under the donut with full names; dot appears after editing the display name and clears after Save. Typecheck + tests.
+
 ## 2026-12-04 — UI polish P2: page refinements, motion (branch claude/lucid-lovelace-p5kp8t)
 - Savings header on phones: Deposit is a full-width first row (primary), Add interest + Withdraw share the row below; desktop order unchanged (Deposit last, at the right).
 - Reports header: one compact toolbar row, every control 44px tall (year segment with `aria-pressed`, CSV/PDF/refresh with aria-labels since phones hide their text); loading tiles use `.shimmer` (were `animate-pulse`). Dashboard chart placeholders (`DashboardRecharts.tsx`) use `.shimmer` too.
@@ -15,7 +20,7 @@ The single running log of NovaFi changes. **One file only** (`/memory.md` at the
 - Transactions list/merchant toggle: `aria-pressed`. (Codex suggested active-filter chips; they already exist.)
 - Motion: `StaggerReveal` sections are 240ms / 8px / 40ms stagger with ease `[0.2, 0, 0, 1]` (were 400ms / 12px / 60ms). Under `prefers-reduced-motion`, CSS transitions (press scales, hover moves, chevrons) end instantly; keyframe animations still run so spinners keep turning (framer-motion already obeys MotionConfig).
 - Verified: typecheck, 851 tests; full before/after screenshots of all 14 pages at 1440px and iPhone 13 (mock mode).
-- Not done (left for later): a dirty/unsaved indicator in Settings, the dashboard spending legend truncating category names next to the donut at 1440px.
+- Follow-ups (Settings unsaved indicator, spending legend truncation) were done in the next entry.
 
 ## 2026-12-04 — UI polish P1: page frame, quiet cards, buttons, sidebar, empty states (branch claude/lucid-lovelace-p5kp8t)
 - `.page-shell` (`app/globals.css`) is the one frame for every section page, its `loading.tsx` and the layout skeletons in `components/ui/Skeleton.tsx`: 16px gutters on phones / 32px from md, centred, phone bottom room = `--mnav-float` + 4.75rem (clears the nav and the Nova bubble). Pages keep their own `max-w-*`; sections use `space-y-6 sm:space-y-8`. Skeleton widths now match their page (Accounts/Bills/Paychecks/Savings 5xl, Funding 4xl). The app layout no longer adds its own `pb-24` (pages used to get double bottom padding: 96px + 96/112px).

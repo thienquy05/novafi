@@ -96,6 +96,9 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // JSON of the settings as last loaded/saved — compared with the live form to
+  // show an "unsaved changes" dot on Save.
+  const [savedJson, setSavedJson] = useState<string | null>(null);
   const [newExpCat, setNewExpCat] = useState('');
   const [newIncCat, setNewIncCat] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -128,7 +131,7 @@ export default function SettingsPage() {
     ensureResources(['settings', 'contacts', 'transactions'])
       .then(({ settings: s, contacts: c, transactions: txs }) => {
         const tz = s.timeZone || DEFAULT_TIME_ZONE;
-        setSettings({
+        const loaded: TaxSettings = {
           ...s,
           displayName: s.displayName ?? '',
           customExpenseCategories: s.customExpenseCategories ?? [],
@@ -136,7 +139,9 @@ export default function SettingsPage() {
           hiddenExpenseCategories: s.hiddenExpenseCategories ?? [],
           hiddenIncomeCategories: s.hiddenIncomeCategories ?? [],
           timeZone: tz,
-        });
+        };
+        setSettings(loaded);
+        setSavedJson(JSON.stringify(loaded));
         if (s.language && s.language !== lang) {
           setLang(s.language);
         }
@@ -216,6 +221,8 @@ export default function SettingsPage() {
     setSettings((prev) => prev ? { ...prev, timeZone: tz } : prev);
   }
 
+  const dirty = settings !== null && savedJson !== null && JSON.stringify(settings) !== savedJson;
+
   async function handleSave() {
     if (!settings) return;
     setSaving(true);
@@ -234,12 +241,20 @@ export default function SettingsPage() {
       bucketTargetSavings: targets.savings,
     };
     setSettings(payload);
-    await fetch('/api/settings', {
+    // A failed write used to still flash "Saved" — now it says so and keeps the
+    // unsaved marker.
+    const res = await fetch('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
       headers: { 'Content-Type': 'application/json' },
-    });
+    }).catch(() => null);
+    if (!res?.ok) {
+      setSaving(false);
+      toast(t('settings.saveError'), 'error');
+      return;
+    }
     invalidateCategoriesCache();
+    setSavedJson(JSON.stringify(payload));
     setSaving(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -379,12 +394,17 @@ export default function SettingsPage() {
           <>
             <Button variant="secondary" onClick={handleReset} className="flex-1 lg:flex-none shadow-sm">
               <RotateCcw className="w-4 h-4" />
-              <span className="hidden sm:inline">Reset Defaults</span>
-              <span className="sm:hidden">Reset</span>
+              <span className="hidden sm:inline">{t('settings.resetDefaults')}</span>
+              <span className="sm:hidden">{t('settings.resetShort')}</span>
             </Button>
             <Button onClick={handleSave} disabled={saving} className="flex-1 lg:flex-none shadow-sm">
               <Save className="w-4 h-4" />
               {saving ? t('common.saving') : saved ? t('settings.saved') : t('settings.saveSettings')}
+              {dirty && !saving && (
+                <span className="w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white/70 dark:ring-slate-900/40" title={t('settings.unsaved')}>
+                  <span className="sr-only">{t('settings.unsaved')}</span>
+                </span>
+              )}
             </Button>
           </>
         }

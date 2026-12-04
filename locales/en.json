@@ -1217,6 +1217,9 @@
     "errorTitle": "Couldn't load transactions"
   },
   "settings": {
+    "unsaved": "Unsaved changes",
+    "resetDefaults": "Reset defaults",
+    "resetShort": "Reset",
     "saveHint": "Changes take effect after you click {btn}.",
     "notifications": "Notifications",
     "notificationsDesc": "Choose what the bell warns you about. Saved to your account.",
