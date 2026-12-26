@@ -119,7 +119,7 @@ function CashflowCalendar({ bills, paychecks, nowMs }: { bills: Bill[]; paycheck
   });
 
   // Localized weekday initials (was hard-coded English).
-  const weekdayFmt = new Intl.DateTimeFormat(dateLocale(lang), { weekday: 'short' });
+  const weekdayFmt = new Intl.DateTimeFormat(dateLocale(lang), { weekday: lang === 'vi' ? 'narrow' : 'short' });
   const DAY_LABELS = Array.from({ length: 7 }, (_, i) => weekdayFmt.format(new Date(2023, 0, 1 + i)).slice(0, 2));
 
   return (
@@ -910,7 +910,7 @@ export default function BillsPage() {
 
           {activeBills.length > 0 && (
             <div className="space-y-3">
-              <h2 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">{t('bills.active')} Bills</h2>
+              <h2 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">{t('bills.activeBills')}</h2>
               <div className="space-y-2.5">
                 {activeBills.map((bill) => {
                   const daysUntil = Math.ceil((parseLocalDate(bill.nextDue).getTime() - todayMidnight.getTime()) / 86400000);

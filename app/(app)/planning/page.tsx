@@ -545,24 +545,15 @@ export default function PlanningPage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('planning.budgets')}</h2>
-                <HelpHint label="What do these badges mean?" align="left">
+                <HelpHint label={t('planning.helpTitle')} align="left">
                   <p className="font-bold mb-2">{t('planning.helpTitle')}</p>
                   <ul className="space-y-1.5 list-none">
-                    <li>
-                      <span className="font-bold text-amber-300">~$X overshoot</span> — at your current daily pace,
-                      you&apos;re projected to spend $X over the budget by month-end.
-                    </li>
-                    <li>
-                      <span className="font-bold text-emerald-300">On pace</span> — pace stays inside the cap if today&apos;s rate holds.
-                    </li>
-                    <li>
-                      <span className="font-bold text-rose-300">$X over</span> — you&apos;ve already exceeded the budget this month.
-                    </li>
-                    <li>
-                      <span className="font-bold text-slate-300 dark:text-slate-600">+$X vs last mo</span> — month-over-month change in spending.
-                    </li>
+                    <li>{t('planning.helpOvershoot', { amount: 'X' })}</li>
+                    <li>{t('planning.helpOnPace')}</li>
+                    <li>{t('planning.helpOver', { amount: 'X' })}</li>
+                    <li>{t('planning.helpVsLastMo', { amount: 'X' })}</li>
                   </ul>
-                  <p className="mt-2 text-slate-300 dark:text-slate-600">Projection = (spent ÷ days elapsed) × days in month.</p>
+                  <p className="mt-2 text-slate-300">{t('planning.helpProjection')}</p>
                 </HelpHint>
               </div>
               <Button size="sm" onClick={openAddBudget} className="shadow-sm">
@@ -1152,6 +1143,7 @@ function BudgetRealityCard({ suggestions, onApply }: {
     <ExpandableCard
       icon={<Zap className="w-5 h-5" />}
       iconWrapClass="bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
+      className="self-start w-full"
       title={t('planning.reallocTitle')}
       subtitle={t('planning.reallocSub', { months: suggestions[0].windowMonths })}
       badge={<span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">{suggestions.length}</span>}
@@ -1271,8 +1263,8 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
               {t('planning.details')}
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showStats ? 'rotate-180' : ''}`} />
             </button>
-            <Collapsible open={showStats}>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-2 pt-3 border-t border-slate-100 dark:border-slate-700/60">
+            <Collapsible open={showStats} className="mt-2">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-700/60">
               {showVsLast && (
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{t('charts.vsLastMo')}</p>
