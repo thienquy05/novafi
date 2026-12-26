@@ -351,7 +351,7 @@ export default function SettingsPage() {
       const lsKeys = [
         'nf_theme', 'nf_lang', 'nf_tx_templates_v1',
         'novafi_mobile_nav_order', 'nf_badges_cache_v2',
-        'nf_sub_dismissed_v1',
+        'nf_sub_dismissed_v1', 'nf_tab_tax_v1',
       ];
       lsKeys.forEach((k) => localStorage.removeItem(k));
       sessionStorage.clear();

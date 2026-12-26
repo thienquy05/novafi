@@ -263,11 +263,14 @@ let guardInstalled = false;
 /** Tail of the browser's write queue (see installCacheInvalidation). */
 let writeQueue: Promise<unknown> = Promise.resolve();
 
-/** A mutating call to our own API. The Nova chat stream is a POST but writes nothing; auth is NextAuth's. */
-function isApiWrite(method: string, url: string): boolean {
+/** POSTs that save nothing: the Nova chat stream and Smart Fill. */
+const READ_ONLY_POSTS = new Set(['/api/advisor', '/api/ai/fill']);
+
+/** A mutating call to our own API (auth is NextAuth's). */
+export function isApiWrite(method: string, url: string): boolean {
   if (method === 'GET' || method === 'HEAD') return false;
   const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
-  return path.startsWith('/api/') && !path.startsWith('/api/auth') && path !== '/api/advisor';
+  return path.startsWith('/api/') && !path.startsWith('/api/auth') && !READ_ONLY_POSTS.has(path);
 }
 
 export function installCacheInvalidation(): void {

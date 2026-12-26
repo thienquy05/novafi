@@ -21,7 +21,8 @@ import { loadUndoSource, saveHistory, snapshotFor } from '@/lib/ai/historyStore'
 import type { RawTabs } from '@/lib/ai/history';
 
 // Runs one action Nova planned (lib/ai/actions.ts) after the user's OK — the
-// Confirm button, or a typed yes to the reply that proposed it. The client sends back only the tool name,
+// Confirm button, or a typed yes to the reply that proposed it — or at once for a
+// single clear everyday entry (lib/ai/autoSave.ts), which the user can undo. The client sends back only the tool name,
 // its input and the fingerprint it was shown; the plan is rebuilt here from fresh
 // data and refused with 409 if anything it would write differs from what the card
 // showed. The write itself goes through the SAME route handler the manual UI uses
@@ -80,9 +81,9 @@ export const POST = withSession(async ({ accessToken, spreadsheetId, req }) => {
   let step = 0;
   const { plan } = res;
   const before: RawTabs | null = undoing ? null : await snapshotFor(accessToken, spreadsheetId, plan.requests).catch((err) => { console.error('[nova history]', err); return null; });
-  const keepHistory = async () => {
-    if (before) await saveHistory(accessToken, spreadsheetId, before, { id: plan.fp, tool: plan.tool, title: plan.title }).catch((err) => console.error('[nova history]', err));
-  };
+  const keepHistory = async () => (before
+    ? saveHistory(accessToken, spreadsheetId, before, { id: plan.fp, tool: plan.tool, title: plan.title }).catch((err) => { console.error('[nova history]', err); return null; })
+    : null);
   try {
     for (const { method, path, body: payload, handler } of steps) {
       const inner = await handler!(new NextRequest(new URL(path, req.url), {
@@ -106,6 +107,6 @@ export const POST = withSession(async ({ accessToken, spreadsheetId, req }) => {
     await keepHistory();
     return NextResponse.json({ error: 'failed', savedSteps: step }, { status: 502 });
   }
-  await keepHistory();
-  return NextResponse.json({ ok: true });
+  const at = await keepHistory();
+  return NextResponse.json({ ok: true, ...(at ? { undo: { id: plan.fp, at } } : {}) });
 });

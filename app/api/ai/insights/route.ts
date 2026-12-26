@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import { withSession } from '@/lib/apiRoute';
 import { cachedOrFetch, getCache, invalidateCache } from '@/lib/cache';
-import { FALLBACK_PARAMS, advisorPersona, getClaude, languageName, rejectModel, resolveModel } from '@/lib/ai/claude';
+import { advisorPersona, askJson, getClaude, languageName } from '@/lib/ai/claude';
 import { loadAdvisorInputs } from '@/lib/ai/load';
 import { materialFingerprint, type AdvisorContext } from '@/lib/ai/context';
 import { TIP_PAGES, type SmartText } from '@/lib/ai/shared';
@@ -63,9 +63,7 @@ async function generate(client: Anthropic, lang: Language, insights: Insight[], 
     },
   };
 
-  const ask = (model: string) => client.beta.messages.create({
-    ...FALLBACK_PARAMS,
-    model,
+  const parsed = (await askJson(client, {
     max_tokens: 4000,
     output_config: { effort: 'low', format: { type: 'json_schema', schema } },
     system: `${advisorPersona()}\nWrite in ${languageName(lang)}.`,
@@ -79,19 +77,7 @@ async function generate(client: Anthropic, lang: Language, insights: Insight[], 
         ].join('\n\n'),
       },
     ],
-  });
-  const model = await resolveModel(client);
-  // A freshly released model the auto-pick chose may not accept this request shape: use the known-good one.
-  const res = await ask(model).catch((err) => {
-    const retryWith = err instanceof Anthropic.BadRequestError || err instanceof Anthropic.NotFoundError ? rejectModel(model) : null;
-    if (!retryWith) throw err;
-    return ask(retryWith);
-  });
-
-  if (res.stop_reason !== 'end_turn') throw new Error(`stop_reason ${res.stop_reason}`);
-  const block = res.content.find((b) => b.type === 'text');
-  if (!block || block.type !== 'text') throw new Error('no text block');
-  const parsed = JSON.parse(block.text) as { insights?: unknown; tips?: unknown };
+  })) as { insights?: unknown; tips?: unknown };
 
   const out: Required<SmartText> = { insights: {}, tips: {} };
   if (Array.isArray(parsed.insights)) {

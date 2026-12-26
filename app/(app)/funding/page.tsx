@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { SpendForm } from '@/components/SpendForm';
 import { Collapsible } from '@/components/ui/Collapsible';
 import { formatCurrency, formatDate, generateId, today } from '@/lib/utils';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
@@ -24,11 +25,11 @@ import type { Account, Funding, FundingContribution, FundingParticipant, Funding
 import {
   myContribution, totalContribution, poolRemaining,
   planSpendAdd, planSpendEdit, planSpendRemoval, buildRepayTx, groupFundingSpends, participantOwed, participantRepaid, totalOwed, participantOverpaid, isRefund,
-  totalRepaid, isFullySettled, defaultMyShare,
+  totalRepaid, isFullySettled,
   isRealPool, buildPoolContributionTx, participantsFromContributions, contributionsTotal, poolProgress,
   repointRealPoolAccount, planVirtualPoolEdit, buildPoolActivity, referencedTxIds,
   spendReimbursement, needsReimbursement, owedBackTotal, markReimbursed, undoReimbursement,
-  type FundingSpend, type FundingActivity,
+  type FundingSpend, type FundingActivity, type SpendInput,
 } from '@/lib/funding';
 import { applyTransactionToBalances } from '@/lib/calculations';
 
@@ -123,14 +124,6 @@ export default function FundingPage() {
   // Spend modal (also serves editing an existing spend)
   const [spendFor, setSpendFor] = useState<Funding | null>(null);
   const [editingSpend, setEditingSpend] = useState<FundingSpend | null>(null);
-  const [spendAmount, setSpendAmount] = useState('');
-  const [spendMine, setSpendMine] = useState('');
-  const [spendDesc, setSpendDesc] = useState('');
-  const [spendAccount, setSpendAccount] = useState('');
-  const [spendDate, setSpendDate] = useState(today());
-  const [spendCategory, setSpendCategory] = useState('Other');
-  const [mineTouched, setMineTouched] = useState(false); // open tab: stop auto-filling my share once I type one
-
   const [payDate, setPayDate] = useState(today());
 
   // Which pools' spend / payback / activity history is expanded (collapsed by default
@@ -272,7 +265,9 @@ export default function FundingPage() {
     return list;
   };
 
-  async function persist(funding: Funding, addTxs: Transaction[], removeTxIds: string[], successKey: string, addAccount?: Account, removeAccountId?: string) {
+  /** True once the server confirmed it. */
+  async function persist(funding: Funding, addTxs: Transaction[], removeTxIds: string[], successKey: string, addAccount?: Account, removeAccountId?: string): Promise<boolean> {
+    let ok = false;
     setSaving(true);
     applyRows(addTxs, removeTxIds);
     if (removeAccountId) setAccounts((prev) => prev.filter((a) => a.id !== removeAccountId));
@@ -285,17 +280,19 @@ export default function FundingPage() {
       if (!res.ok) throw new Error();
       const data = await res.json();
       if (data.accounts) setAccounts(data.accounts);
+      ok = true;
       toast(t(successKey), 'success');
     } catch {
       toast(t('funding.saveFailed'), 'error');
     } finally {
-      setSaving(false);
       await load(true); // refresh transactions so spend/payment lists stay in lockstep
       // Real money moved (account balances) — refresh server-rendered pages
       // (Dashboard, etc.) the same way Quick Add does, so the new balance shows
       // up platform-wide instead of only on this page until the next full nav.
+      setSaving(false);
       router.refresh();
     }
+    return ok;
   }
 
   async function createPool() {
@@ -369,34 +366,21 @@ export default function FundingPage() {
   }
 
   // ── Spend ────────────────────────────────────────────────────────────────────
-  function openSpend(f: Funding) {
-    setSpendFor(f); setEditingSpend(null);
-    setSpendAmount(''); setSpendMine(''); setSpendDesc('');
-    setSpendDate(today()); setSpendCategory(f.defaultCategory || 'Other'); setMineTouched(false);
-    setSpendAccount(isRealPool(f) ? (f.poolAccountId ?? '') : (f.account || chargeAccounts[0]?.id || ''));
-  }
-  function openEditSpend(f: Funding, s: FundingSpend) {
-    setSpendFor(f); setEditingSpend(s);
-    setSpendAmount(String(s.amount)); setSpendMine(s.myShare ? String(s.myShare) : '');
-    setSpendDesc(s.description);
-    setSpendDate(s.date); setSpendCategory(s.category ?? 'Other'); setMineTouched(true);
-    setSpendAccount(s.chargedAccount || (isRealPool(f) ? (f.poolAccountId ?? '') : (f.account || chargeAccounts[0]?.id || '')));
-  }
+  function openSpend(f: Funding) { setSpendFor(f); setEditingSpend(null); }
+  function openEditSpend(f: Funding, s: FundingSpend) { setSpendFor(f); setEditingSpend(s); }
+  function closeSpend() { setSpendFor(null); setEditingSpend(null); }
 
-  async function recordSpend() {
-    if (!spendFor) return;
-    const amount = round2(num(spendAmount));
-    const mine = Math.min(round2(num(spendMine)), amount);
-    if (!(amount > 0) || !spendAccount) return;
-    const date = spendDate || today();
-    const note = spendDesc.trim() || t('funding.spendDefault', { desc: spendFor.description });
-    const input = { amount, mine, account: spendAccount, description: note, date, category: spendCategory };
+  /** The form stays open, with everything typed, until the spending is really saved. */
+  async function recordSpend(input: SpendInput): Promise<boolean> {
+    // A failed save reloads the page's data, so plan on the tab as it is now, not as it was when the form opened.
+    const tab = fundings.find((f) => f.id === spendFor?.id);
+    if (!tab) return false;
     const { funding: updated, addTxs, removeTxIds } = editingSpend
-      ? planSpendEdit(spendFor, editingSpend, input, transactions, t('funding.reimburseDefault', { desc: note }))
-      : planSpendAdd(spendFor, input);
-    setFundings((prev) => prev.map((f) => f.id === updated.id ? updated : f));
-    setSpendFor(null); setEditingSpend(null);
-    await persist(updated, addTxs, removeTxIds, editingSpend ? 'funding.spendUpdated' : 'funding.spendRecorded');
+      ? planSpendEdit(tab, editingSpend, input, transactions, t('funding.reimburseDefault', { desc: input.description }))
+      : planSpendAdd(tab, input);
+    const ok = await persist(updated, addTxs, removeTxIds, editingSpend ? 'funding.spendUpdated' : 'funding.spendRecorded');
+    if (ok) closeSpend();
+    return ok;
   }
 
   async function deleteSpend(f: Funding, s: FundingSpend) {
@@ -1284,78 +1268,19 @@ export default function FundingPage() {
       </Modal>
 
       {/* ── Spend modal (new + edit) ─────────────────────────────────────── */}
-      <Modal open={spendFor !== null} onClose={() => { setSpendFor(null); setEditingSpend(null); }} title={editingSpend ? t('funding.editSpend') : t('funding.spendFromPool')}>
+      <Modal open={spendFor !== null} onClose={closeSpend} title={spendFor?.autoSplit ? spendFor.description : editingSpend ? t('funding.editSpend') : t('funding.spendFromPool')}>
         {spendFor && (
-          <>
-            <div className="space-y-5 pb-4">
-              <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{t('funding.spendingFrom', { desc: spendFor.description, remaining: formatCurrency(poolRemaining(spendFor)) })}</p>
-              <div>
-                <Select
-                  label={t('funding.chargeFrom')}
-                  value={spendAccount}
-                  options={spendAccountsFor(spendFor).map((a) => ({
-                    value: a.id,
-                    label: isRealPool(spendFor) && a.id === spendFor.poolAccountId ? t('funding.poolAccountOption', { account: a.name }) : a.name,
-                  }))}
-                  onChange={(e) => setSpendAccount(e.target.value)}
-                />
-                {/* Real pools: paying with another account means the pool owes it back. */}
-                {isRealPool(spendFor) && spendAccount && spendAccount !== spendFor.poolAccountId && (
-                  <p className="text-xs font-medium text-amber-700 dark:text-amber-400 mt-1.5">{t('funding.owedBackHint', { account: accountName(spendAccount), pool: accountName(spendFor.poolAccountId ?? '') })}</p>
-                )}
-              </div>
-              <Input label={t('funding.amount')} type="text" inputMode="decimal" placeholder="0.00" value={spendAmount} onChange={(e) => {
-                const v = e.target.value.replace(/[^0-9.]/g, '');
-                setSpendAmount(v);
-                // Open tab: my slice follows the bill (equal split) until I type my own.
-                if (spendFor.autoSplit && !mineTouched) { const m = defaultMyShare(spendFor, num(v)); setSpendMine(m > 0 ? String(m) : ''); }
-              }} />
-              <div>
-                <Input label={t('funding.myShare')} type="text" inputMode="decimal" placeholder="0.00" value={spendMine} onChange={(e) => { setMineTouched(true); setSpendMine(e.target.value.replace(/[^0-9.]/g, '')); }} />
-                {spendFor.autoSplit && (() => {
-                  const others = spendFor.participants.filter((p) => !p.isMe).length;
-                  const each = others > 0 ? Math.max(0, round2(num(spendAmount) - Math.min(num(spendMine), num(spendAmount)))) / others : 0;
-                  return others > 0 && num(spendAmount) > 0 ? (
-                    <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mt-1.5">{t('funding.eachOwes', { n: others, amount: formatCurrency(each) })}</p>
-                  ) : null;
-                })()}
-                {!isRealPool(spendFor) && !spendFor.autoSplit && (spendFor.participants.length ?? 0) > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => { const n = spendFor.participants.length; const total = num(spendAmount); if (total > 0 && n > 0) setSpendMine(String(round2(total / n))); }}
-                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 px-3 py-1.5 rounded-xl transition-colors mt-1.5 inline-block"
-                  >
-                    {t('funding.splitEqually', { n: spendFor.participants.length })}
-                  </button>
-                )}
-                <p className="text-xs text-slate-400 dark:text-slate-500 mt-1.5">{t('funding.myShareHint')}</p>
-              </div>
-              <Input label={t('funding.noteOptional')} placeholder={t('funding.notePlaceholder')} value={spendDesc} onChange={(e) => setSpendDesc(e.target.value)} />
-              <div>
-                <p className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">{t('funding.spendCategory')}</p>
-                <div className="flex flex-wrap gap-2">
-                  {/* A category set elsewhere (the tab's default, or by Nova) gets its own pill, so saving never loses it. */}
-                  {[...POOL_SPEND_CATEGORIES, ...[...new Set([spendFor.defaultCategory, editingSpend?.category])].filter((c): c is string => !!c && !POOL_SPEND_CATEGORIES.some((x) => x.value === c)).map((c) => ({ value: c, label: c }))].map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      onClick={() => setSpendCategory(c.value)}
-                      className={`text-xs font-bold px-3 py-1.5 rounded-xl border transition-colors ${spendCategory === c.value ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 dark:bg-slate-700/40 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600 hover:border-indigo-300 dark:hover:border-indigo-600'}`}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <Input label={t('funding.date')} type="date" value={spendDate} onChange={(e) => setSpendDate(e.target.value)} />
-            </div>
-            <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
-              <div className="flex gap-3">
-                <Button variant="secondary" className="flex-1" onClick={() => { setSpendFor(null); setEditingSpend(null); }}>{t('common.cancel')}</Button>
-                <Button className="flex-1 shadow-sm" onClick={recordSpend} disabled={saving || num(spendAmount) <= 0 || !spendAccount}>{saving ? t('common.saving') : (editingSpend ? t('common.save') : t('funding.recordSpend'))}</Button>
-              </div>
-            </div>
-          </>
+          <SpendForm
+            key={`${spendFor.id}:${editingSpend?.key ?? ''}`}
+            tab={spendFor} spend={editingSpend} saving={saving} onSave={recordSpend} onClose={closeSpend}
+            defaultAccount={isRealPool(spendFor) ? (spendFor.poolAccountId ?? '') : (spendFor.account || chargeAccounts[0]?.id || '')}
+            accounts={spendAccountsFor(spendFor).map((a) => ({
+              value: a.id,
+              label: isRealPool(spendFor) && a.id === spendFor.poolAccountId ? t('funding.poolAccountOption', { account: a.name }) : a.name,
+            }))}
+            // A category set elsewhere (the tab's default, or by Nova) is listed too, so saving never loses it.
+            categories={[...POOL_SPEND_CATEGORIES, ...[...new Set([spendFor.defaultCategory, editingSpend?.category])].filter((c): c is string => !!c && !POOL_SPEND_CATEGORIES.some((x) => x.value === c)).map((c) => ({ value: c, label: c }))]}
+          />
         )}
       </Modal>
 

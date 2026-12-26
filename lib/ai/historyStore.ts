@@ -27,14 +27,15 @@ export function snapshotFor(accessToken: string, spreadsheetId: string, requests
   return readRawTabs(accessToken, spreadsheetId, tabs);
 }
 
-/** Keep what an action changed, so it can be undone. Returns whether it was kept. */
-export async function saveHistory(accessToken: string, spreadsheetId: string, before: RawTabs, action: Pick<NovaAction, 'id' | 'tool' | 'title'>): Promise<boolean> {
+/** Keep what an action changed, so it can be undone. Returns when (its id with this undoes it), or null when it wasn't kept. */
+export async function saveHistory(accessToken: string, spreadsheetId: string, before: RawTabs, action: Pick<NovaAction, 'id' | 'tool' | 'title'>): Promise<string | null> {
   const changes = diffTabs(before, await readRawTabs(accessToken, spreadsheetId, Object.keys(before)));
-  if (!changes?.length) return false;
-  const row = toHistoryRow({ ...action, at: new Date().toISOString(), changes });
-  if (!row) return false;
+  if (!changes?.length) return null;
+  const at = new Date().toISOString();
+  const row = toHistoryRow({ ...action, at, changes });
+  if (!row) return null;
   await appendNovaAction(accessToken, spreadsheetId, row, HISTORY_KEEP);
-  return true;
+  return at;
 }
 
 export async function loadActions(accessToken: string, spreadsheetId: string): Promise<NovaAction[]> {

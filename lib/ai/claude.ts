@@ -62,6 +62,29 @@ export function getClaude(): Anthropic | null {
   return (client ??= new Anthropic());
 }
 
+/**
+ * One request whose answer must match a JSON schema (set in params.output_config).
+ * Throws unless the model finished normally — the caller validates the content.
+ */
+export async function askJson(
+  api: Anthropic,
+  params: Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'model' | 'betas' | 'fallbacks'>,
+  options?: Anthropic.RequestOptions,
+): Promise<unknown> {
+  const ask = (model: string) => api.beta.messages.create({ ...FALLBACK_PARAMS, ...params, model }, options);
+  const model = await resolveModel(api);
+  // A freshly released model the auto-pick chose may not accept this request shape: use the known-good one.
+  const res = await ask(model).catch((err) => {
+    const retryWith = err instanceof Anthropic.BadRequestError || err instanceof Anthropic.NotFoundError ? rejectModel(model) : null;
+    if (!retryWith) throw err;
+    return ask(retryWith);
+  });
+  if (res.stop_reason !== 'end_turn') throw new Error(`stop_reason ${res.stop_reason}`);
+  const block = res.content.find((b) => b.type === 'text');
+  if (!block || block.type !== 'text') throw new Error('no text block');
+  return JSON.parse(block.text);
+}
+
 export const languageName = (lang: Language) => (lang === 'vi' ? 'Vietnamese' : 'English');
 
 /** Persona + ground rules shared by the chat and the smart-text calls (each adds its own language rule). */

@@ -43,9 +43,12 @@ export function parseWriteVersion(value: string | undefined): number {
  * receives the non-null accessToken/spreadsheetId (and the request), removing
  * the repeated auth + 401 guard from every handler. Writes (non-GET) are serialized
  * per spreadsheet, and successful ones stamp the write-version cookie.
+ * `readOnly` marks a POST that saves nothing (e.g. /api/ai/fill): it neither waits
+ * for nor holds up saves, and doesn't make every page refetch.
  */
 export function withSession(
   handler: (ctx: SessionCtx) => Promise<NextResponse> | NextResponse,
+  { readOnly = false }: { readOnly?: boolean } = {},
 ): (req: NextRequest) => Promise<NextResponse> {
   return async (req: NextRequest) => {
     const session = await auth();
@@ -53,7 +56,7 @@ export function withSession(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const ctx = { accessToken: session.accessToken, spreadsheetId: session.spreadsheetId, req };
-    const isWrite = req.method !== 'GET' && req.method !== 'HEAD';
+    const isWrite = !readOnly && req.method !== 'GET' && req.method !== 'HEAD';
     // Writes to one spreadsheet run one at a time (see lib/writeLock.ts); reads never wait.
     const res = isWrite ? await withWriteLock(session.spreadsheetId, () => handler(ctx)) : await handler(ctx);
     if (isWrite && res.ok) {
