@@ -12,7 +12,8 @@ import { roundCents } from './calculations';
 //   • The user's own pledge is existing money, so it creates no cash row.
 //   • A REAL pool's spend can be paid with another account/card; the pool pays
 //     that account back later (a `transfer` pool account → that account, tagged
-//     'FundingReimburse'), so until then it shows as owed back.
+//     'FundingReimburse'), so until then it shows as owed back. If the user had
+//     already moved the money, it is only marked (`noTransfer`): no row at all.
 
 // Repayment rows carry their own category so they're excluded from the
 // "funding held for others" net-worth adjustment (which only looks at 'Funding').
@@ -467,7 +468,7 @@ export function referencedTxIds(fundings: Funding[]): string[] {
     for (const id of f.spendTxIds ?? []) if (id) ids.add(id);
     for (const r of f.repayments ?? []) if (r.id) ids.add(r.id);
     for (const c of f.contributions ?? []) if (c.id) ids.add(c.id);
-    for (const r of f.reimbursements ?? []) if (r.id) ids.add(r.id);
+    for (const r of f.reimbursements ?? []) if (r.id && !r.noTransfer) ids.add(r.id);
   }
   return [...ids];
 }
@@ -512,6 +513,7 @@ export interface FundingActivity {
   type: 'created' | 'spend' | 'contribution' | 'repayment' | 'refund' | 'reimbursement';
   label: string;
   amount: number;
+  noTransfer?: true; // a reimbursement that was only marked — this entry moved no money
 }
 
 export function buildPoolActivity(f: Funding, transactions: Transaction[]): FundingActivity[] {
@@ -528,7 +530,7 @@ export function buildPoolActivity(f: Funding, transactions: Transaction[]): Fund
     entries.push({ date: c.date, type: 'contribution', label: c.participant, amount: c.amount });
   }
   for (const r of f.reimbursements ?? []) {
-    entries.push({ date: r.date, type: 'reimbursement', label: r.account, amount: r.amount });
+    entries.push({ date: r.date, type: 'reimbursement', label: r.account, amount: r.amount, ...(r.noTransfer ? { noTransfer: true as const } : {}) });
   }
   // Sort newest first; 'created' is always last when dates tie.
   return entries.sort((a, b) =>
@@ -540,8 +542,10 @@ export function buildPoolActivity(f: Funding, transactions: Transaction[]): Fund
 // A real pool's spend may be charged to a card/account other than the one that
 // holds the pool's cash. The spend itself is booked on that account as usual
 // (buildSpendTxs) and counts toward the pool's `spent`; the pool then owes that
-// account the full spend until the user taps Reimburse, which moves the money
-// from the pool's account to it. Net worth doesn't move (both are your accounts).
+// account the full spend until the user marks it reimbursed, in one of two ways:
+//   • move the money now: a transfer from the pool's account to that account;
+//   • already done: they moved it themselves, so only the status changes.
+// Net worth doesn't move either way (both are your accounts).
 
 export function spendReimbursement(f: Funding, spendKey: string): FundingReimbursement | undefined {
   return (f.reimbursements ?? []).find((r) => r.spendKey === spendKey);
@@ -578,10 +582,45 @@ export function buildReimburseTx(
 }
 
 /**
+ * Mark spends reimbursed. `moveMoney` adds one linked transfer per spend;
+ * otherwise only the status is recorded. Spends that aren't owed back (already
+ * reimbursed, or paid from the pool itself) are skipped, so repeating it changes
+ * nothing. Returns the spends that were actually marked.
+ */
+export function markReimbursed(
+  f: Funding,
+  spends: FundingSpend[],
+  opts: { moveMoney: boolean; date: string; describe: (s: FundingSpend) => string },
+): { funding: Funding; addTxs: Transaction[]; marked: FundingSpend[] } {
+  const addTxs: Transaction[] = [];
+  const added: FundingReimbursement[] = [];
+  const marked: FundingSpend[] = [];
+  for (const s of spends) {
+    if (!needsReimbursement(f, s)) continue;
+    const built = buildReimburseTx(f, s, opts.describe(s), opts.date);
+    if (!built) continue;
+    marked.push(s);
+    if (opts.moveMoney) addTxs.push(built.tx);
+    added.push(opts.moveMoney ? built.reimbursement : { ...built.reimbursement, noTransfer: true });
+  }
+  if (!marked.length) return { funding: f, addTxs, marked };
+  return { funding: { ...f, reimbursements: [...(f.reimbursements ?? []), ...added] }, addTxs, marked };
+}
+
+/** Undo a reimbursement: the spend is owed back again; a transfer is reversed only if marking it created one. */
+export function undoReimbursement(f: Funding, r: FundingReimbursement): { funding: Funding; removeTxIds: string[] } {
+  return {
+    funding: { ...f, reimbursements: (f.reimbursements ?? []).filter((x) => x.id !== r.id) },
+    removeTxIds: r.noTransfer ? [] : [r.id],
+  };
+}
+
+/**
  * Editing a spend replaces its rows (new grouping key). If the old spend had been
  * paid back, keep it paid back: drop the old payback row and, when the edited
  * spend is still charged to another account, re-create it for the new amount and
- * account on the original payback date.
+ * account on the original payback date. One that was only marked stays only
+ * marked: no transfer appears.
  */
 export function rebuildReimbursement(
   f: Funding,
@@ -593,6 +632,13 @@ export function rebuildReimbursement(
   const others = (f.reimbursements ?? []).filter((r) => r.spendKey !== oldKey);
   if (!prev) return { reimbursements: others, addTxs: [], removeTxIds: [] };
   const rebuilt = buildReimburseTx(f, next, description, prev.date);
+  if (prev.noTransfer) {
+    return {
+      reimbursements: rebuilt ? [...others, { ...rebuilt.reimbursement, noTransfer: true }] : others,
+      addTxs: [],
+      removeTxIds: [],
+    };
+  }
   return {
     reimbursements: rebuilt ? [...others, rebuilt.reimbursement] : others,
     addTxs: rebuilt ? [rebuilt.tx] : [],

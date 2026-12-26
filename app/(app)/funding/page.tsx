@@ -27,7 +27,7 @@ import {
   totalRepaid, isFullySettled, shiftAutoSplit, defaultMyShare,
   isRealPool, buildPoolContributionTx, participantsFromContributions, contributionsTotal, poolProgress,
   repointRealPoolAccount, planVirtualPoolEdit, buildPoolActivity, referencedTxIds,
-  spendReimbursement, needsReimbursement, owedBackTotal, buildReimburseTx, rebuildReimbursement,
+  spendReimbursement, needsReimbursement, owedBackTotal, markReimbursed, undoReimbursement, rebuildReimbursement,
   type FundingSpend, type FundingActivity,
 } from '@/lib/funding';
 import { applyTransactionToBalances } from '@/lib/calculations';
@@ -163,6 +163,9 @@ export default function FundingPage() {
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
+
+  // Reimburse modal: one spend, or every spend owed back when it was opened.
+  const [reimburseFor, setReimburseFor] = useState<{ pool: Funding; spends: FundingSpend[] } | null>(null);
 
   // Legacy-pool migration modal (move an old synthetic-account pool onto a real account)
   const [migrateFor, setMigrateFor] = useState<Funding | null>(null);
@@ -428,29 +431,31 @@ export default function FundingPage() {
     };
     if (f.autoSplit) updated = shiftAutoSplit(updated, -(s.amount - s.myShare), -s.myShare);
     setFundings((prev) => prev.map((x) => x.id === updated.id ? updated : x));
-    await persist(updated, [], payback ? [...s.txIds, payback.id] : s.txIds, 'funding.spendDeleted');
+    await persist(updated, [], payback && !payback.noTransfer ? [...s.txIds, payback.id] : s.txIds, 'funding.spendDeleted');
   }
 
   // ── Reimburse (real pools) ─────────────────────────────────────────────────────
-  // A spend paid with another account/card is owed back until the user moves the
-  // money: one transfer from the pool's account to that account, for the full spend.
-  async function reimburseSpend(f: Funding, s: FundingSpend) {
-    const message = t('funding.confirmReimburse', {
-      amount: formatCurrency(s.amount), from: accountName(f.poolAccountId ?? ''), to: accountName(s.chargedAccount),
+  // A spend paid with another account/card is owed back until it's marked reimbursed:
+  // either by moving the money now (one transfer per spend, pool's account → that
+  // account) or, when the user already moved it, by changing the status only.
+  async function reimburse(moveMoney: boolean) {
+    if (!reimburseFor) return;
+    const { pool, spends } = reimburseFor;
+    setReimburseFor(null);
+    const { funding: updated, addTxs, marked } = markReimbursed(pool, spends, {
+      moveMoney, date: today(), describe: (s) => t('funding.reimburseDefault', { desc: s.description }),
     });
-    if (!(await askConfirm(message))) return;
-    const built = buildReimburseTx(f, s, t('funding.reimburseDefault', { desc: s.description }), today());
-    if (!built) return;
-    const updated: Funding = { ...f, reimbursements: [...(f.reimbursements ?? []), built.reimbursement] };
+    if (!marked.length) return;
     setFundings((prev) => prev.map((x) => x.id === updated.id ? updated : x));
-    await persist(updated, [built.tx], [], 'funding.reimbursed');
+    await persist(updated, addTxs, [], moveMoney ? 'funding.reimbursed' : 'funding.reimburseMarked');
   }
 
   async function undoReimburse(f: Funding, r: FundingReimbursement) {
-    if (!(await askConfirm(t('funding.confirmUndoReimburse', { to: accountName(r.account) })))) return;
-    const updated: Funding = { ...f, reimbursements: (f.reimbursements ?? []).filter((x) => x.id !== r.id) };
+    const message = r.noTransfer ? t('funding.confirmUndoMarked') : t('funding.confirmUndoReimburse', { to: accountName(r.account) });
+    if (!(await askConfirm(message))) return;
+    const { funding: updated, removeTxIds } = undoReimbursement(f, r);
     setFundings((prev) => prev.map((x) => x.id === updated.id ? updated : x));
-    await persist(updated, [], [r.id], 'funding.reimburseUndone');
+    await persist(updated, [], removeTxIds, 'funding.reimburseUndone');
   }
 
   // ── Contributions (real pools) ─────────────────────────────────────────────────
@@ -764,6 +769,7 @@ export default function FundingPage() {
     const owed = totalOwed(f);
     const spends = groupFundingSpends(f.spendTxIds, transactions);
     const owedBack = owedBackTotal(f, spends);
+    const owedBackSpends = spends.filter((s) => needsReimbursement(f, s));
     const spendsOpen = openSpends.has(f.id);
     const paysOpen = openPays.has(f.id);
     const contribsOpen = openContribs.has(f.id);
@@ -860,14 +866,21 @@ export default function FundingPage() {
 
         {/* Spends paid with another card/account that the pool hasn't paid back yet */}
         {owedBack > 0 && (
-          <div className="rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/40 p-3 flex items-center justify-between gap-3">
+          <div className="rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/40 p-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-start gap-2 min-w-0">
               <HandCoins className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-xs font-medium text-amber-800 dark:text-amber-300 wrap-anywhere">{t('funding.owedBackBanner', { amount: formatCurrency(owedBack) })}</p>
             </div>
-            {!spendsOpen && (
-              <Button variant="secondary" size="sm" className="shrink-0" onClick={() => toggle(setOpenSpends, f.id)}>{t('funding.owedBackView')}</Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {!spendsOpen && (
+                <Button variant="secondary" size="sm" onClick={() => toggle(setOpenSpends, f.id)}>{t('funding.owedBackView')}</Button>
+              )}
+              {owedBackSpends.length > 1 && (
+                <Button variant="secondary" size="sm" className={EMERALD_BTN} onClick={() => setReimburseFor({ pool: f, spends: owedBackSpends })} disabled={saving}>
+                  {t('funding.reimburseAll', { n: owedBackSpends.length })}
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
@@ -970,7 +983,7 @@ export default function FundingPage() {
                         if (payback) {
                           return (
                             <p className="flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                              {t('funding.reimbursedOn', { account: accountName(payback.account), date: formatDate(payback.date, lang) })}
+                              {t(payback.noTransfer ? 'funding.reimbursedMarkedOn' : 'funding.reimbursedOn', { account: accountName(payback.account), date: formatDate(payback.date, lang) })}
                               <button onClick={() => undoReimburse(f, payback)} className="hit-area text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1 rounded-lg" aria-label={t('funding.undoReimburse')} title={t('funding.undoReimburse')}><Undo2 className="w-3.5 h-3.5" /></button>
                             </p>
                           );
@@ -979,7 +992,7 @@ export default function FundingPage() {
                         return (
                           <div className="flex flex-wrap items-center gap-2 mt-1">
                             <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 wrap-anywhere">{t('funding.owedBackTo', { account: accountName(s.chargedAccount) })}</p>
-                            <Button variant="secondary" size="sm" className={EMERALD_BTN} onClick={() => reimburseSpend(f, s)} disabled={saving}>
+                            <Button variant="secondary" size="sm" className={EMERALD_BTN} onClick={() => setReimburseFor({ pool: f, spends: [s] })} disabled={saving}>
                               <HandCoins className="w-4 h-4" />{t('funding.reimburse')}
                             </Button>
                           </div>
@@ -1090,13 +1103,13 @@ export default function FundingPage() {
                     <div className={`w-2 h-2 rounded-full shrink-0 ${entry.type === 'spend' || entry.type === 'refund' ? 'bg-rose-400' : entry.type === 'reimbursement' ? 'bg-amber-400' : entry.type === 'created' ? 'bg-indigo-400' : 'bg-emerald-400'}`} />
                     <div className="flex-1 min-w-0">
                       <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                        {entry.type === 'created' ? t('funding.activityCreated') : entry.type === 'spend' ? t('funding.activitySpend') : entry.type === 'contribution' ? t('funding.activityContrib') : entry.type === 'reimbursement' ? t('funding.activityReimburse') : entry.type === 'refund' ? t('funding.activityRefund') : t('funding.activityRepay')}
+                        {entry.type === 'created' ? t('funding.activityCreated') : entry.type === 'spend' ? t('funding.activitySpend') : entry.type === 'contribution' ? t('funding.activityContrib') : entry.type === 'reimbursement' ? t(entry.noTransfer ? 'funding.activityReimburseMarked' : 'funding.activityReimburse') : entry.type === 'refund' ? t('funding.activityRefund') : t('funding.activityRepay')}
                       </p>
                       <p className="text-xs font-medium text-slate-700 dark:text-slate-200 wrap-anywhere">{entry.type === 'reimbursement' ? accountName(entry.label) : entry.label}</p>
                     </div>
                     <div className="text-right shrink-0">
                       <p className={`text-xs font-extrabold ${entry.type === 'spend' || entry.type === 'refund' ? 'text-rose-600 dark:text-rose-400' : entry.type === 'reimbursement' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        {entry.type === 'spend' || entry.type === 'reimbursement' || entry.type === 'refund' ? '-' : '+'}{formatCurrency(entry.amount)}
+                        {entry.noTransfer ? '' : entry.type === 'spend' || entry.type === 'reimbursement' || entry.type === 'refund' ? '-' : '+'}{formatCurrency(entry.amount)}
                       </p>
                       <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500">{formatDate(entry.date, lang)}</p>
                     </div>
@@ -1496,6 +1509,35 @@ export default function FundingPage() {
             </div>
           </>
         )}
+      </Modal>
+
+      {/* ── Reimburse: move the money now, or only record that it was already moved ── */}
+      <Modal open={reimburseFor !== null} onClose={() => setReimburseFor(null)} title={t('funding.reimburseTitle')}>
+        {reimburseFor && (() => {
+          const { pool, spends } = reimburseFor;
+          const total = formatCurrency(owedBackTotal(pool, spends));
+          const to = [...new Set(spends.map((s) => accountName(s.chargedAccount)))].join(', ');
+          const from = accountName(pool.poolAccountId ?? '');
+          const choice = 'w-full text-left rounded-2xl border border-slate-200 dark:border-slate-700 p-4 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors';
+          return (
+            <div className="space-y-3 pb-4">
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300 wrap-anywhere">
+                {spends.length === 1
+                  ? t('funding.reimburseOne', { desc: spends[0].description, amount: total, to })
+                  : t('funding.reimburseMany', { n: spends.length, amount: total, to })}
+              </p>
+              <button type="button" className={choice} onClick={() => reimburse(false)}>
+                <span className="block text-sm font-bold text-slate-800 dark:text-slate-100">{t('funding.reimburseAlready')}</span>
+                <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">{t('funding.reimburseAlreadyHint')}</span>
+              </button>
+              <button type="button" className={choice} onClick={() => reimburse(true)}>
+                <span className="block text-sm font-bold text-slate-800 dark:text-slate-100">{t('funding.reimburseMove')}</span>
+                <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5 wrap-anywhere">{t('funding.reimburseMoveHint', { amount: total, from, to })}</span>
+              </button>
+              <Button variant="secondary" className="w-full" onClick={() => setReimburseFor(null)}>{t('common.cancel')}</Button>
+            </div>
+          );
+        })()}
       </Modal>
 
       {/* ── Delete pool safety guard: show transaction count before confirming ── */}

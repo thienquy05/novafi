@@ -321,13 +321,15 @@ export interface FundingRepayment {
 // A real pool paying back a spend that was charged to another of your accounts
 // or cards. `id` is the ledger transfer it created (pool account → that account,
 // category 'FundingReimburse'); `spendKey` is the spend's grouping key (the
-// spend rows' shared createdAt — see groupFundingSpends).
+// spend rows' shared createdAt — see groupFundingSpends). A spend counts as
+// reimbursed exactly when a record for it exists; `date` is when.
 export interface FundingReimbursement {
   id: string;
   spendKey: string;
   amount: number;
   account: string;     // the account/card paid back
   date: string;        // YYYY-MM-DD
+  noTransfer?: true;   // "already done": the user had moved the money themselves, so this is only a status — `id` matches no ledger row
 }
 
 export interface Funding {

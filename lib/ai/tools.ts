@@ -8,7 +8,8 @@ import {
   calcSavingsRate,
   normalizeMerchant,
 } from '@/lib/calculations';
-import { isRealPool, participantOverpaid, participantOwed, participantRepaid } from '@/lib/funding';
+import { groupFundingSpends, isRealPool, needsReimbursement, owedBackTotal, participantOverpaid, participantOwed, participantRepaid, spendReimbursement } from '@/lib/funding';
+import type { FundingSpend } from '@/lib/funding';
 import { isOneOffSplit, splitRemaining } from '@/lib/splits';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
 import type { Contact, Funding, Loan, Split, TrackedSubscription } from '@/types';
@@ -115,7 +116,7 @@ export const ADVISOR_TOOLS = [
   },
   {
     name: 'accounts_and_tabs',
-    description: 'Exact names to use in actions: the user\'s accounts (name, type, balance), expense and income categories, and group tabs (name, kind, open tab or not, archived, spent, each person\'s share, paid back, still owes, to refund). Call before an action when you are not sure of a name.',
+    description: 'Exact names to use in actions: the user\'s accounts (name, type, balance), expense and income categories, and group tabs (name, kind, open tab or not, archived, spent, each person\'s share, paid back, still owes, to refund). Group vaults (real pools) also list their spendings with id, account paid with and status: owed_back (the pool still owes that account), reimbursed (with the date, and whether the app moved the money or it was only marked) or paid_from_pool. Call before an action when you are not sure of a name.',
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -328,6 +329,28 @@ function findTransactions(env: ToolEnv, input: Record<string, unknown>) {
   };
 }
 
+const MAX_SPENDINGS = 40;
+
+/** A group vault's spendings with their reimbursement status; those still owed back come first so the cap never hides one behind a settled one. */
+function vaultSpendings(env: ToolEnv, f: Funding) {
+  const acct = new Map(env.data.accounts.map((a) => [a.id, maskDigits(a.name)]));
+  const spends = groupFundingSpends(f.spendTxIds, env.data.transactions);
+  const owed = (x: FundingSpend) => needsReimbursement(f, x);
+  const list = [...spends.filter(owed), ...spends.filter((x) => !owed(x))];
+  return {
+    owedBack: owedBackTotal(f, spends),
+    spendings: list.slice(0, MAX_SPENDINGS).map((x) => {
+      const r = spendReimbursement(f, x.key);
+      return {
+        id: x.txIds[0], date: x.date, description: maskDigits(x.description), amount: usd2(x.amount), paidWith: acct.get(x.chargedAccount) ?? '',
+        status: r ? 'reimbursed' : owed(x) ? 'owed_back' : 'paid_from_pool',
+        ...(r ? { reimbursedAt: r.date, moneyMovedByApp: !r.noTransfer } : {}),
+      };
+    }),
+    ...(list.length > MAX_SPENDINGS ? { moreSpendingsNotShown: list.length - MAX_SPENDINGS } : {}),
+  };
+}
+
 function accountsAndTabs(env: ToolEnv) {
   const s = env.data.settings;
   const name = (p: { name: string; isMe: boolean }) => (p.isMe ? 'me' : maskDigits(p.name));
@@ -340,6 +363,7 @@ function accountsAndTabs(env: ToolEnv) {
       kind: isRealPool(f) ? 'group_vault' : f.autoSplit ? 'open_tab' : 'fixed_pledge_tab',
       archived: f.closed,
       spent: usd2(f.spent),
+      ...(isRealPool(f) ? vaultSpendings(env, f) : {}),
       people: f.participants.map((p) => ({
         name: name(p),
         share: usd2(p.contributed || 0),
