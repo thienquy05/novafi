@@ -1816,6 +1816,12 @@ export function merchantMatches(a: string, b: string): boolean {
   return short.every((w) => long.has(w));
 }
 
+/** Stricter: both names have exactly the same meaningful words ("Rent" is not "Rent a car"). */
+export function sameMerchant(a: string, b: string): boolean {
+  const key = (s: string) => [...new Set(merchantWords(s))].sort().join(' ');
+  return !!key(a) && key(a) === key(b);
+}
+
 function isKnownSubscriptionService(key: string): boolean {
   const padded = ` ${key} `;
   return KNOWN_SUBSCRIPTION_SERVICES.some((svc) => padded.includes(` ${svc} `));
@@ -1963,7 +1969,7 @@ export type BudgetReallocation = {
 };
 
 // The `count` complete month keys immediately before `today` (most recent first).
-function monthKeysBefore(today: Date, count: number): string[] {
+export function monthKeysBefore(today: Date, count: number): string[] {
   const keys: string[] = [];
   for (let i = 1; i <= count; i++) {
     const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
@@ -1972,7 +1978,7 @@ function monthKeysBefore(today: Date, count: number): string[] {
   return keys;
 }
 
-function categorySpendInMonth(transactions: Transaction[], category: string, monthKey: string): number {
+export function categorySpendInMonth(transactions: Transaction[], category: string, monthKey: string): number {
   let sum = 0;
   for (const t of transactions) {
     if (t.type === 'expense' && t.category === category && t.date.startsWith(monthKey)) sum += t.amount;

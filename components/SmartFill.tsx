@@ -8,13 +8,15 @@ import { Select } from '@/components/ui/Select';
 import { runAction, undoAction } from '@/lib/client/runAction';
 import { shrinkPhoto } from '@/lib/client/shrinkPhoto';
 import { useTranslation } from '@/lib/i18n/context';
+import { FORMS, type FormFill, type FormFillResponse, type FormRequest } from '@/lib/formFill';
 import { ADD_PERSON, MAX_FILL_ITEMS, MAX_FILL_TEXT, answerDraft, type BillFill, type BillFillResponse, type FillAsk, type FillDraft, type FillForm, type FillItem, type FillNote, type FillResponse } from '@/lib/smartFill';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { ActionStatus, UndoRef } from '@/lib/ai/shared';
 
 // One line on top of a form: type a sentence or add a photo and /api/ai/fill reads it.
 // A simple entry goes to the form below (`children`, onForm); in a group tab's spending
-// form the whole bill does (`tab`, onBill). Anything else shows Nova's confirm cards IN
+// form the whole bill does (`tab`, onBill), and in a page's own form its fields do
+// (`form`, onFields — see FormFill). Anything else shows Nova's confirm cards IN
 // PLACE of the form, one at a time, so there is never more than one thing to decide on
 // screen. Each is confirmed on its own. The AI is called only by the button (or
 // Enter) — never while typing — and a missing detail is asked in place without a new AI call.
@@ -30,11 +32,12 @@ export function askText(t: T, ask: FillAsk, isTransfer: boolean): string {
 }
 
 /** What to double-check, as one short line. `asks` adds why a field stayed empty. */
-function Notes({ notes, asks = [], lead }: { notes: FillNote[]; asks?: FillAsk[]; lead?: string }) {
+function Notes({ notes, asks = [], fields = [], lead }: { notes: FillNote[]; asks?: FillAsk[]; /** Names of form fields to look at. */ fields?: string[]; lead?: string }) {
   const { t } = useTranslation();
   const parts = [
     ...notes.map((n) => t(`smartFill.note_${n.code}`, n.params)),
     ...asks.filter((a) => a.reason !== 'missing').map((a) => t(`smartFill.why_${a.reason}`, { said: a.said })),
+    ...fields,
   ];
   if (!parts.length) return lead ? <p className="ml-1 text-xs font-bold text-slate-700 dark:text-slate-200">{lead}</p> : null;
   return (
@@ -93,12 +96,15 @@ function AskField({ ask, draft, locked, onAnswer }: { ask: FillAsk; draft: FillD
 let entrySeq = 0;
 const ERRORS: Record<string, string> = { not_configured: 'smartFill.err_not_configured', rate_limited: 'smartFill.err_rate_limited', bad_photo: 'smartFill.err_bad_photo', photo_size: 'smartFill.err_photo_size' };
 
-export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, autoSave, children }: {
+export function SmartFill({ onForm, onBill, tab, form, onFields, placeholder, onCards, onSaved, autoSave, children }: {
   /** A simple entry was read: put it in the form below. */
   onForm?: (form: FillForm, asks: FillAsk[]) => void;
   /** Read one bill for this open group tab instead. */
   tab?: string;
   onBill?: (bill: BillFill) => void;
+  /** Read into this page form instead. `onFields` puts it in and says what it replaced and what to check. */
+  form?: FormRequest;
+  onFields?: (fill: FormFill) => { changes: string[]; check: string[] };
   placeholder?: string;
   /** The text turned into cards, so what an earlier reading put in the form no longer applies. */
   onCards?: () => void;
@@ -106,8 +112,8 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
   onSaved?: () => void;
   /** One clear everyday entry may be saved right away, with Undo (false while the form holds something typed by hand). Undefined = this form never does. */
   autoSave?: boolean;
-  /** The form. Its state must live in the parent: it is hidden while cards wait for an answer. */
-  children: ReactNode;
+  /** The form. Its state must live in the parent: it is hidden while cards wait for an answer. Page forms stand on their own below. */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState('');
@@ -117,6 +123,8 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
   const [info, setInfo] = useState<string | null>(null);
   const [formNotes, setFormNotes] = useState<FillNote[]>([]);
   const [formAsks, setFormAsks] = useState<FillAsk[]>([]);
+  const [changes, setChanges] = useState<string[]>([]);
+  const [fields, setFields] = useState<string[]>([]);
   const [picked, setPicked] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -154,6 +162,8 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
     setInfo(null);
     setFormNotes([]);
     setFormAsks([]);
+    setChanges([]);
+    setFields([]);
     setPicked(null);
     // What was read before is replaced; anything already saved (or with an unknown outcome) stays visible.
     setEntries((list) => list.filter((e) => e.status === 'done' || e.status === 'failed'));
@@ -168,6 +178,18 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
           setFormNotes(notes);
         }
         setInfo(t(bill ? 'smartFill.filled' : 'smartFill.nothing'));
+        return;
+      }
+      if (form) {
+        const { fill } = await post<FormFillResponse>({ ...body, form }, ac.signal);
+        const done = fill ? onFields?.(fill) : undefined;
+        if (fill && done) {
+          setChanges(done.changes);
+          setFields(done.check);
+          setFormNotes(fill.notes);
+        }
+        const nothing = !fill || !(Object.keys(fill.values).length || fill.people.length || fill.lines.length);
+        setInfo(t(nothing ? 'formFill.nothing' : !form.editing ? 'smartFill.filled' : done?.changes.length ? 'formFill.changed' : 'formFill.same'));
         return;
       }
       const { items, more } = await ask(body, ac.signal);
@@ -293,7 +315,7 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
             maxLength={MAX_FILL_TEXT}
             autoComplete="off"
             enterKeyHint="go"
-            aria-label={t('smartFill.label')}
+            aria-label={t(form ? (FORMS[form.kind].noPhoto ? 'formFill.labelText' : 'formFill.label') : 'smartFill.label')}
             aria-describedby={privacyId}
             placeholder={placeholder ?? t('smartFill.placeholder')}
             onFocus={() => setFocused(true)}
@@ -304,9 +326,9 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
             className={cn(focused ? 'max-h-24 overflow-y-auto' : 'max-h-12 overflow-hidden whitespace-nowrap', "min-w-0 flex-1 field-sizing-content resize-none bg-transparent px-2.5 py-3 text-base leading-6 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none")}
           />
           <input ref={fileRef} type="file" accept="image/*" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ''; }} />
-          <button type="button" disabled={busy || working} aria-label={t('smartFill.addPhoto')} onClick={() => fileRef.current?.click()} className="h-11 w-11 shrink-0 flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-indigo-500">
+          {!(form && FORMS[form.kind].noPhoto) && <button type="button" disabled={busy || working} aria-label={t('smartFill.addPhoto')} onClick={() => fileRef.current?.click()} className="h-11 w-11 shrink-0 flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-indigo-500">
             <Camera className="w-5 h-5" aria-hidden />
-          </button>
+          </button>}
           <button type="button" disabled={busy || working || (!text.trim() && !photo)} aria-label={t(busy ? 'smartFill.reading' : 'smartFill.fill')} onClick={() => void submit()} className="group h-11 w-11 shrink-0 flex items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500">
             <span className="h-9 w-9 flex items-center justify-center rounded-xl bg-indigo-600 text-white group-hover:bg-indigo-700 group-disabled:bg-slate-300 dark:group-disabled:bg-slate-600">
               {busy ? <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden /> : <ArrowUp className="w-4 h-4" aria-hidden />}
@@ -315,8 +337,8 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
         </div>
         {/* Always said before anything is sent; it makes room once a reading is on screen. */}
         <p id={privacyId} className={cn(info && !showPrivacy && !focused && 'sr-only', 'mt-1 ml-1 text-[11px] font-medium leading-4 text-slate-500 dark:text-slate-400')}>
-          {t(showPrivacy ? 'smartFill.privacy' : autoSave === undefined ? 'smartFill.privacyShort' : 'smartFill.autoShort')}{' '}
-          {showPrivacy && `${t(autoSave === undefined ? 'smartFill.confirmLong' : 'smartFill.autoLong')} `}
+          {t(showPrivacy ? (form ? 'formFill.privacy' : 'smartFill.privacy') : form ? 'formFill.short' : autoSave === undefined ? 'smartFill.privacyShort' : 'smartFill.autoShort')}{' '}
+          {showPrivacy && !form && `${t(autoSave === undefined ? 'smartFill.confirmLong' : 'smartFill.autoLong')} `}
           <button type="button" aria-expanded={showPrivacy} onClick={() => setShowPrivacy(!showPrivacy)} className="hit-area font-bold text-indigo-600 dark:text-indigo-400 underline underline-offset-2">{t(showPrivacy ? 'smartFill.less' : 'smartFill.what')}</button>
         </p>
       </div>
@@ -328,7 +350,10 @@ export function SmartFill({ onForm, onBill, tab, placeholder, onCards, onSaved, 
           </p>
         )}
         {info && (
-          <div className="[&>p]:mt-0"><Notes lead={info} notes={formNotes} asks={formAsks} /></div>
+          <div className="[&>p]:mt-0 space-y-1.5">
+            {changes.length > 0 && <p className="rounded-xl bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs font-medium text-indigo-900 dark:text-indigo-100 wrap-anywhere"><b>{info}</b> {changes.join(' · ')}</p>}
+            <Notes lead={changes.length > 0 ? undefined : info} notes={formNotes} asks={formAsks} fields={fields} />
+          </div>
         )}
         {settled.map((entry) => {
           const { item } = entry;

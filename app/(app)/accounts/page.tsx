@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { FormFill } from '@/components/FormFill';
 import { AccountsSkeleton } from '@/components/ui/Skeleton';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
 import { peekCache, ensureResources } from '@/lib/client/store';
@@ -456,6 +457,11 @@ export default function AccountsPage() {
       )}
 
       <Modal open={open} onClose={() => { setOpen(false); setForm(EMPTY_FORM); setEditTarget(null); }} title={editTarget ? t('accounts.editAccount') : t('accounts.addAccount')}>
+        <FormFill
+          kind="account" editing={!!editTarget} accounts={accounts}
+          values={{ type: form.type, name: form.name, institution: form.institution, balance: form.balance, last4: form.last4, creditLimit: form.creditLimit, apr: form.apr, monthlyPayment: form.monthlyPayment, termMonths: form.termMonths, paymentAccountId: form.paymentAccountId, minBalance: form.minBalance }}
+          onFill={(patch) => setForm((f) => ({ ...f, ...patch }) as typeof f)}
+        />
         <div className="space-y-5 pb-4">
           <Select label={t('accounts.accountType')} value={form.type} options={Object.entries(ACCOUNT_TYPE_CONFIG).filter(([value]) => value !== 'pool').map(([value]) => ({ value, label: ACCOUNT_TYPE_LABELS[value as Account['type']] }))} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as Account['type'] }))} />
           <Input label={t('accounts.accountName')} placeholder={form.type === 'checking' ? t('accounts.phNameChecking') : form.type === 'credit' ? t('accounts.phNameCredit') : form.type === 'cash' ? t('accounts.phNameCash') : t('accounts.phNameOther')} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />

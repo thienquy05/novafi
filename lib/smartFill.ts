@@ -41,7 +41,7 @@ export type FillDraft = {
 
 export type FillField = 'amount' | 'description' | 'account' | 'to' | 'category' | 'date' | 'frequency' | 'direction' | 'person' | 'tab' | 'target' | `share.${number}`;
 /** Something to double-check, worded by the screen (smartFill.note_<code>). */
-export type FillNote = { code: 'match' | 'categoryPast' | 'categoryAi' | 'amount' | 'date' | 'photo' | 'who' | 'account'; params?: Record<string, string> };
+export type FillNote = { code: 'match' | 'categoryPast' | 'categoryAi' | 'amount' | 'date' | 'photo' | 'who' | 'account' | 'newPerson' | 'unused'; params?: Record<string, string> };
 /** The one field that is still needed. */
 export type FillAsk = {
   field: FillField;

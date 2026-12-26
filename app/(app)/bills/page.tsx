@@ -9,6 +9,11 @@ import { LoadError } from '@/components/ui/LoadError';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { FormFill, orBlank } from '@/components/FormFill';
+import { Suggestions } from '@/components/Suggestions';
+import { useSuggestionDismissals } from '@/hooks/useSuggestionDismissals';
+import { findPaidBills } from '@/lib/suggestions';
+import { hasUnadded, mergePeople } from '@/lib/formFill';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
 import { BillsSkeleton } from '@/components/ui/Skeleton';
 import { FitText } from '@/components/ui/FitText';
@@ -338,6 +343,17 @@ export default function BillsPage() {
 
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(() => load(true));
+
+  // Bills that look paid already. Needs the ledger, so it loads after the page is up; without it the page works the same.
+  const { dismissed, dismiss } = useSuggestionDismissals();
+  const [ledger, setLedger] = useState<Transaction[]>([]);
+  useEffect(() => {
+    if (loading) return;
+    let gone = false;
+    ensureResources(['transactions']).then(({ transactions }) => { if (!gone) setLedger(transactions); }).catch(() => {});
+    return () => { gone = true; };
+  }, [loading, bills]);
+  const paidBills = useMemo(() => findPaidBills(bills, ledger, today()), [bills, ledger]);
 
   function resetSplitMode() { setBillMyShare(''); }
   function openAdd() { setEditingId(null); setForm(EMPTY_FORM); setBillParticipantRows([emptyParticipant()]); resetSplitMode(); setShowAdvanced(false); setOpen(true); }
@@ -841,6 +857,15 @@ export default function BillsPage() {
         }
       />
 
+      <Suggestions
+        dismissed={dismissed} onDismiss={dismiss} onSaved={() => load(true)}
+        items={paidBills.map(({ key, bill, tx }) => ({
+          key, action: t('suggest.billAction'), text: t('suggest.bill', { name: bill.name, amount: formatCurrency(tx.amount), date: formatDate(tx.date) }),
+          // The payment is in the ledger already: only the bill moves on.
+          plan: { tool: 'pay_bill', input: { bill: bill.id, date: tx.date, record_transaction: false } },
+        }))}
+      />
+
       <div className="grid grid-cols-3 gap-3">
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.monthly')}</p>
@@ -1034,6 +1059,16 @@ export default function BillsPage() {
       </Modal>
 
       <Modal open={open} onClose={closeModal} title={editingId ? t('bills.editBill') : t('bills.addBill')}>
+        <FormFill
+          kind="bill" editing={!!editingId} accounts={accounts}
+          values={{ name: form.name, amount: form.amount, frequency: form.frequency, nextDue: form.nextDue, account: form.account, category: form.category, variable: form.variable ? 'yes' : 'no', loanAccountId: form.loanAccountId, myShare: billMyShare }}
+          onFill={({ variable, myShare, ...patch }, { people }) => {
+            setForm((f) => ({ ...f, ...patch, ...(variable ? { variable: variable === 'yes' } : {}), ...(people.some((p) => !p.remove) ? { splitEnabled: true } : {}) }));
+            if (myShare !== undefined) setBillMyShare(myShare);
+            if (people.length) setBillParticipantRows((rows) => mergePeople(rows, people, !!editingId, generateId));
+            if (people.length || variable || patch.loanAccountId) setShowAdvanced(true);
+          }}
+        />
         <div className="space-y-4 pb-4">
           {/* ── Basic fields ─────────────────────────────────────────────── */}
           <Input label={t('bills.billName')} placeholder={t('bills.phBillName')} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
@@ -1048,7 +1083,7 @@ export default function BillsPage() {
             <Select label={t('common.frequency')} value={form.frequency} options={Object.entries(FREQUENCY_LABELS).map(([value, label]) => ({ value, label }))} onChange={(e) => setForm((f) => ({ ...f, frequency: e.target.value as Bill['frequency'] }))} />
           </div>
           <Input label={t('bills.nextDueDate')} type="date" value={form.nextDue} onChange={(e) => setForm((f) => ({ ...f, nextDue: e.target.value }))} />
-          <Select label={t('common.category')} value={form.category} options={expenseCategories.map((c) => ({ value: c, label: c }))} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))} />
+          <Select label={t('common.category')} value={form.category} options={orBlank(form.category, expenseCategories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))} />
           {accounts.length > 0 && (
             <Select label={t('bills.payFromOptional')} value={form.account} options={[{ value: '', label: t('common.selectPlaceholder') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }))]} onChange={(e) => setForm((f) => ({ ...f, account: e.target.value }))} />
           )}
@@ -1183,7 +1218,7 @@ export default function BillsPage() {
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
           <div className="flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={closeModal}>{t('common.cancel')}</Button>
-            <Button className="flex-1 shadow-sm" onClick={handleSave} disabled={saving || !form.name || billTotal <= 0 || billOver}>{saving ? t('common.saving') : editingId ? t('bills.saveChanges') : t('bills.addBillBtn')}</Button>
+            <Button className="flex-1 shadow-sm" onClick={handleSave} disabled={saving || !form.name || !form.category || billTotal <= 0 || billOver || (form.splitEnabled && hasUnadded(billParticipantRows))}>{saving ? t('common.saving') : editingId ? t('bills.saveChanges') : t('bills.addBillBtn')}</Button>
           </div>
         </div>
       </Modal>

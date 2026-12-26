@@ -9,6 +9,12 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { FormFill, orBlank } from '@/components/FormFill';
+import { PastHint } from '@/components/PastHint';
+import { Suggestions } from '@/components/Suggestions';
+import { useSuggestionDismissals } from '@/hooks/useSuggestionDismissals';
+import { findCategoryFixes } from '@/lib/suggestions';
+import { hasUnadded, mergeLines, mergePeople } from '@/lib/formFill';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
 import { TransactionsSkeleton } from '@/components/ui/Skeleton';
 import { Collapsible } from '@/components/ui/Collapsible';
@@ -238,6 +244,8 @@ export default function TransactionsPage() {
   const [splitsOpen, setSplitsOpen] = useState(false);
   const [showSplitExpense, setShowSplitExpense] = useState(false);
   const [splitExpenseForm, setSplitExpenseForm] = useState(EMPTY_SPLIT_EXPENSE);
+  // The open form's category was chosen (not just the form's default), so "Your usual" leaves it alone.
+  const [categoryPicked, setCategoryPicked] = useState(false);
   const [splitParticipants, setSplitParticipants] = useState<SplitParticipant[]>([emptyParticipant()]);
   const [savingSplitExpense, setSavingSplitExpense] = useState(false);
   // Loan-style "record payment" for an "owed to you" split — splitPaybackFor is the
@@ -339,6 +347,10 @@ export default function TransactionsPage() {
     return s;
   }, [loans, splits]);
   const editManaged = !!editTarget && managedTxIds.has(editTarget.id);
+
+  // One-tap fixes for expenses left in "Other" (worked out here, no AI).
+  const { dismissed, dismiss } = useSuggestionDismissals();
+  const categoryFixes = useMemo(() => findCategoryFixes(transactions, expenseCategories, managedTxIds), [transactions, expenseCategories, managedTxIds]);
 
   // Deep links from charts elsewhere (Home, Reports, Planning):
   // /transactions?month=YYYY-MM | from=…&to=… & category=… & type=… & tag=…
@@ -457,7 +469,7 @@ export default function TransactionsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts, cardFilterQuery, draftAccountFilters]);
 
-  function openAdd() { setEditTarget(null); setForm(EMPTY_FORM); setOpen(true); }
+  function openAdd() { setEditTarget(null); setForm(EMPTY_FORM); setCategoryPicked(false); setOpen(true); }
   function openEdit(tx: Transaction) {
     setEditTarget(tx);
     setForm({ date: tx.date, description: tx.description, amount: String(tx.amount), type: tx.type, category: tx.category, account: tx.account, toAccount: tx.toAccount ?? '', tags: (tx.tags ?? []).join(', ') });
@@ -471,6 +483,7 @@ export default function TransactionsPage() {
   }
 
   function applyTemplate(tpl: Template) {
+    setCategoryPicked(true);
     setForm({ date: today(), description: tpl.description, amount: String(tpl.amount), type: tpl.type, category: tpl.category, account: tpl.account, toAccount: '', tags: '' });
     setShowTemplates(false);
     setOpen(true);
@@ -1211,6 +1224,7 @@ export default function TransactionsPage() {
   }
 
   function openSplitExpense() {
+    setCategoryPicked(false);
     setEditingGroupKey(null);
     setEditingGroupSplits([]);
     setSplitExpenseForm(EMPTY_SPLIT_EXPENSE);
@@ -1557,8 +1571,24 @@ export default function TransactionsPage() {
     const editing = editingGroupKey !== null;
     return (
       <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+        <FormFill
+          key={editingGroupKey ?? 'new'} kind="people_split" editing={editing} accounts={accounts}
+          values={{ description: splitExpenseForm.description, total: splitExpenseForm.total, date: splitExpenseForm.date, account: splitExpenseForm.account, category: splitExpenseForm.category, includeMe: splitExpenseForm.includeMe ? 'yes' : 'no', myShare: splitExpenseForm.myShare }}
+          onFill={({ includeMe, ...patch }, { people }) => {
+            if (patch.category) setCategoryPicked(true);
+            setSplitExpenseForm((f) => ({ ...f, ...patch, ...(includeMe ? { includeMe: includeMe === 'yes' } : {}) }));
+            setSplitParticipants((rows) => mergePeople(rows, people, editing, generateId));
+          }}
+        />
         {!editing && <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{t('bills.splitExpenseHelp')}</p>}
         <Input label={t('common.description')} placeholder={t('bills.splitExpensePlaceholder')} value={splitExpenseForm.description} onChange={(e) => setSplitExpenseForm((f) => ({ ...f, description: e.target.value }))} />
+        {!editing && (
+          <PastHint
+            description={splitExpenseForm.description} type="expense" transactions={transactions} categories={expenseCategories} accounts={accounts}
+            free={[...(categoryPicked && splitExpenseForm.category ? [] : ['category' as const]), ...(splitExpenseForm.account ? [] : ['account' as const])]}
+            onUse={(u) => { setSplitExpenseForm((f) => ({ ...f, ...u })); setCategoryPicked(true); }}
+          />
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input
             label={!seHasTotal && seTotal > 0 ? t('bills.totalAmountAuto') : t('bills.totalAmount')}
@@ -1570,7 +1600,7 @@ export default function TransactionsPage() {
           <Input label={t('common.date')} type="date" value={splitExpenseForm.date} onChange={(e) => setSplitExpenseForm((f) => ({ ...f, date: e.target.value }))} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Select label={t('common.category')} value={splitExpenseForm.category} options={expenseCategories.map((c) => ({ value: c, label: c }))} onChange={(e) => setSplitExpenseForm((f) => ({ ...f, category: e.target.value }))} />
+          <Select label={t('common.category')} value={splitExpenseForm.category} options={orBlank(splitExpenseForm.category, expenseCategories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))} onChange={(e) => { setSplitExpenseForm((f) => ({ ...f, category: e.target.value })); setCategoryPicked(true); }} />
           <Select label={t('bills.payFromOptional')} value={splitExpenseForm.account} options={[{ value: '', label: t('loans.noAccount') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }))]} onChange={(e) => setSplitExpenseForm((f) => ({ ...f, account: e.target.value }))} />
         </div>
 
@@ -1633,11 +1663,11 @@ export default function TransactionsPage() {
         <div className="flex gap-3 pt-1">
           <Button variant="secondary" className="flex-1" onClick={editing ? cancelEditGroup : () => setShowSplitExpense(false)}>{t('common.cancel')}</Button>
           {editing ? (
-            <Button className="flex-1" onClick={handleSaveEditGroup} disabled={savingEditGroup || !splitExpenseForm.description.trim() || seTotal <= 0 || seOver}>
+            <Button className="flex-1" onClick={handleSaveEditGroup} disabled={savingEditGroup || !splitExpenseForm.description.trim() || !splitExpenseForm.category || seTotal <= 0 || seOver || hasUnadded(splitParticipants)}>
               {savingEditGroup ? t('common.saving') : t('common.save')}
             </Button>
           ) : (
-            <Button className="flex-1" onClick={handleSaveSplitExpense} disabled={savingSplitExpense || !splitExpenseForm.description.trim() || seTotal <= 0 || seOver}>
+            <Button className="flex-1" onClick={handleSaveSplitExpense} disabled={savingSplitExpense || !splitExpenseForm.description.trim() || !splitExpenseForm.category || seTotal <= 0 || seOver || hasUnadded(splitParticipants)}>
               {savingSplitExpense ? t('common.saving') : t('bills.recordSplit')}
             </Button>
           )}
@@ -1739,6 +1769,13 @@ export default function TransactionsPage() {
         }
       />
       <NovaTip page="transactions" />
+      <Suggestions
+        dismissed={dismissed} onDismiss={dismiss} onSaved={() => load(true)}
+        items={categoryFixes.map((x) => ({
+          key: x.key, action: t('suggest.catAction'), text: t('suggest.cat', { n: x.ids.length, desc: x.description, category: x.category }),
+          plan: { tool: 'bulk_edit_category', input: { transaction_ids: x.ids, new_category: x.category } },
+        }))}
+      />
 
       {/* Month navigator — scopes the totals + ledger to one month */}
       <div className="flex items-center justify-between gap-2">
@@ -2004,6 +2041,11 @@ export default function TransactionsPage() {
 
       {/* ── Add/Edit Transaction Modal ───────────────────────────────────── */}
       <Modal open={open} onClose={closeModal} title={editTarget ? t('transactions.editTransaction') : t('transactions.newTransaction')}>
+        <FormFill
+          kind="transaction" editing={!!editTarget} accounts={accounts} values={form}
+          locked={editManaged ? ['type', 'account', 'toAccount'] : undefined}
+          onFill={(patch) => { setForm((f) => ({ ...f, ...patch }) as typeof f); if (patch.category) setCategoryPicked(true); }}
+        />
         <div className="space-y-4 pb-4">
           {editManaged && (
             <div className="flex items-start gap-2.5 text-sm rounded-2xl border border-violet-200 dark:border-violet-800/50 bg-violet-50 dark:bg-violet-900/20 p-3.5">
@@ -2029,6 +2071,13 @@ export default function TransactionsPage() {
             <Input label={t('common.date')} type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />
             <Input label={t('common.description')} placeholder={t('transactions.phDescription')} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
           </div>
+          {!editTarget && form.type !== 'transfer' && (
+            <PastHint
+              description={form.description} type={form.type} transactions={transactions} categories={categories} accounts={accounts}
+              free={[...(categoryPicked && form.category ? [] : ['category' as const]), ...(form.account ? [] : ['account' as const]), ...(form.amount ? [] : ['amount' as const])]}
+              onUse={(u) => { setForm((f) => ({ ...f, ...u })); setCategoryPicked(true); }}
+            />
+          )}
           <div>
             <Input
               label={t('transactions.tags')}
@@ -2047,7 +2096,7 @@ export default function TransactionsPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {form.type !== 'transfer' && (
-              <Select label={t('common.category')} value={form.category} options={categories.map((c) => ({ value: c, label: c }))} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))} />
+              <Select label={t('common.category')} value={form.category} options={orBlank(form.category, categories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))} onChange={(e) => { setForm((f) => ({ ...f, category: e.target.value })); setCategoryPicked(true); }} />
             )}
             <Select label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')} value={form.account} disabled={editManaged} className="disabled:opacity-60 disabled:cursor-not-allowed"
               options={[{ value: '', label: t('common.nonePlaceholder') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? `${a.name} (owed: ${formatCurrency(a.balance)})` : `${a.name} (${formatCurrency(a.balance)})` }))]}
@@ -2096,13 +2145,22 @@ export default function TransactionsPage() {
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
           <div className="flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={closeModal}>{t('common.cancel')}</Button>
-            <Button className="flex-1" onClick={handleSave} disabled={saving || !form.amount}>{saving ? t('common.saving') : editTarget ? t('transactions.saveChanges') : t('transactions.addTransaction')}</Button>
+            <Button className="flex-1" onClick={handleSave} disabled={saving || !form.amount || (form.type !== 'transfer' && !form.category)}>{saving ? t('common.saving') : editTarget ? t('transactions.saveChanges') : t('transactions.addTransaction')}</Button>
           </div>
         </div>
       </Modal>
 
       {/* ── Split-by-category Modal ──────────────────────────────────────── */}
       <Modal open={splitMode} onClose={closeSplit} title={splitReplace?.groupId ? t('transactions.editSplit') : t('transactions.splitByCategory')}>
+        <FormFill
+          kind="category_split" editing={!!splitReplace} accounts={accounts}
+          values={{ ...splitShared, total: splitReplace ? String(splitReplace.total) : '' }}
+          onFill={(patch, { lines }) => {
+            setSplitShared((s) => ({ ...s, ...patch }));
+            // Splitting one expense for the first time: its single full-amount line is only a starting point.
+            if (lines.length) setSplitLines((rows) => mergeLines(rows, lines, !!splitReplace?.groupId, (category, amount) => ({ id: generateId(), category, amount })));
+          }}
+        />
         <div className="space-y-4 pb-4">
           <div className="flex items-start gap-2.5 text-sm rounded-2xl border border-indigo-200 dark:border-indigo-800/50 bg-indigo-50 dark:bg-indigo-900/20 p-3.5">
             <SplitIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 mt-0.5 shrink-0" />
@@ -2126,7 +2184,7 @@ export default function TransactionsPage() {
                   <Select
                     label={t('common.category')}
                     value={line.category}
-                    options={expenseCategories.map((c) => ({ value: c, label: c }))}
+                    options={orBlank(line.category, expenseCategories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))}
                     onChange={(e) => updateSplitLine(line.id, { category: e.target.value })}
                   />
                 </div>
@@ -2189,6 +2247,19 @@ export default function TransactionsPage() {
             </Button>
           ) : (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+              <FormFill
+                key={editingLoanId ?? 'new'} kind="loan" editing={!!editingLoanId} accounts={accounts}
+                values={{ direction: loanForm.direction, amount: loanForm.amount, date: loanForm.date, account: loanForm.account, category: loanForm.category, note: loanForm.note }}
+                onFill={(patch, { people }) => {
+                  const who = people.filter((p) => !p.remove);
+                  // An existing loan is with one person.
+                  const only = editingLoanId && who.length === 1 ? who[0] : null;
+                  const contactId = only ? only.id || (only.name ? NEW_CONTACT : '') : '';
+                  setLoanForm((f) => ({ ...f, ...patch, ...(contactId ? { contactId } : {}), ...(only?.amount && !patch.amount ? { amount: only.amount } : {}) }) as typeof f);
+                  if (only && contactId === NEW_CONTACT) setNewContactName(only.name);
+                  if (!editingLoanId) setLoanParticipants((rows) => mergePeople(rows, people, false, generateId));
+                }}
+              />
               {/* Direction toggle */}
               <div className="flex p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-700">
                 {(['lent', 'borrowed'] as const).map((d) => (
@@ -2293,7 +2364,7 @@ export default function TransactionsPage() {
               <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{loanForm.account ? t('loans.cashHelp') : t('loans.noteOnlyHelp')}</p>
               <div className="flex gap-3 pt-1">
                 <Button variant="secondary" className="flex-1" onClick={() => { setShowAddLoan(false); setEditingLoanId(null); setLoanForm(EMPTY_LOAN_FORM); setLoanParticipants([emptyParticipant()]); }}>{t('common.cancel')}</Button>
-                <Button className="flex-1" onClick={editingLoanId ? handleEditLoan : handleAddLoan} disabled={savingLoan || !loanCanSave}>{savingLoan ? t('common.saving') : editingLoanId ? t('loans.saveChanges') : loanIsGroup ? t('loans.addLoans') : t('loans.addLoan')}</Button>
+                <Button className="flex-1" onClick={editingLoanId ? handleEditLoan : handleAddLoan} disabled={savingLoan || !loanCanSave || (!editingLoanId && hasUnadded(loanParticipants))}>{savingLoan ? t('common.saving') : editingLoanId ? t('loans.saveChanges') : loanIsGroup ? t('loans.addLoans') : t('loans.addLoan')}</Button>
               </div>
             </div>
           )}
