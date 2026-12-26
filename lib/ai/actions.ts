@@ -4,7 +4,7 @@ import { t } from '@/lib/i18n';
 import { roundCents } from '@/lib/calculations';
 import { formatCurrency, generateId } from '@/lib/utils';
 import {
-  repaymentBelongsTo, buildRefundTx, buildRepayTx, buildSpendTxs, defaultMyShare, groupFundingSpends, isRealPool,
+  repaymentBelongsTo, buildRefundTx, buildRepayTx, buildSpendTxs, defaultMyShare, groupFundingSpends, isRealPool, markReimbursed, needsReimbursement,
   participantOverpaid, participantOwed, participantRepaid, planVirtualPoolEdit, resplitOpenTab,
   shiftAutoSplit, splitCents,
 } from '@/lib/funding';
@@ -129,6 +129,21 @@ export const ACTION_TOOLS = [
     },
   },
   {
+    name: 'group_tab_reimburse',
+    description: 'Mark spendings of a group vault (real pool) as reimbursed: they were paid with the user\'s own account or card and the pool pays that account back. move_money false = the user ALREADY moved the money, only the status changes (no transaction, no balance change); true = record the transfer from the pool\'s account to the account that paid, now. If the user did not say which, ask. Give spending_ids (ids from accounts_and_tabs) or all=true for every spending owed back right now; later spendings stay open. Undo is on the Funding page. Always waits for OK.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tab: TAB,
+        spending_ids: { type: 'array', items: { type: 'string' }, description: 'Spending ids from accounts_and_tabs. Omit when all is true.' },
+        all: { type: 'boolean', description: 'true = every spending currently owed back.' },
+        move_money: { type: 'boolean' },
+        date: { type: 'string', description: 'When it was reimbursed, YYYY-MM-DD; default today.' },
+      },
+      required: ['tab', 'move_money'],
+    },
+  },
+  {
     name: 'group_tab_people',
     description: 'Add/remove people in a virtual group tab and re-split. split "equal" = everything spent so far (open tab) or the pool total (fixed-pledge tab) divided equally over the new roster, the user included if they are in the tab; "custom" = given amounts per person, anyone not named splits the rest equally; "keep" = shares unchanged (new people start at 0). People who already paid back more than their new share are marked "to refund" (no money moves until group_tab_refund). Removing someone reverses their paybacks. Always waits for OK.',
     input_schema: {
@@ -215,6 +230,7 @@ function knownStrings(env: ActionEnv): Set<string> {
     s.add(f.id);
     for (const p of f.participants) if (p.id) s.add(p.id);
     for (const r of f.repayments) s.add(r.id);
+    for (const r of f.reimbursements ?? []) s.add(r.id);
   }
   for (const l of env.loans) { s.add(l.id); if (l.groupId) s.add(l.groupId); }
   for (const x of env.splits) { s.add(x.id); s.add(x.billId); }
@@ -485,6 +501,40 @@ function tabPeople(c: Ctx, i: Record<string, unknown>): Draft {
   return { title: c.tr('nova.titleTabPeople', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds } } };
 }
 
+const MAX_REIMBURSE_LINES = 12;
+
+function tabReimburse(c: Ctx, i: Record<string, unknown>): Draft {
+  const f = tabOf(c, i.tab);
+  if (!isRealPool(f)) throw new PlanError('only a group vault (real pool) reimburses spendings; in other tabs people pay the user back with group_tab_payback');
+  if (typeof i.move_money !== 'boolean') throw new PlanError('move_money is required: did the user already move the money (false), or should the transfer be recorded now (true)?');
+  const spends = groupFundingSpends(f.spendTxIds, c.env.data.transactions);
+  const ids = [...new Set((Array.isArray(i.spending_ids) ? i.spending_ids : []).map((x) => str(x, 60)).filter(Boolean))];
+  if (i.all === true && ids.length) throw new PlanError('give spending_ids or all, not both');
+  if (i.all !== true && !ids.length) throw new PlanError('which spendings? pass spending_ids (from accounts_and_tabs) or all=true');
+  const chosen = i.all === true ? spends : [...new Set(ids.map((id) => {
+    const s = spends.find((x) => x.txIds.includes(id));
+    if (!s) throw new PlanError(`no spending with id ${id} in this tab; look it up with accounts_and_tabs`);
+    if (s.chargedAccount === f.poolAccountId) throw new PlanError(`"${s.description}" was paid from the pool's own account, so there is nothing to reimburse`);
+    return s;
+  }))];
+  if (!chosen.some((s) => needsReimbursement(f, s))) throw new PlanError('nothing to do: none of these spendings is owed back (already reimbursed, or paid from the pool itself)');
+  const date = dateOf(i.date, c.env);
+  const { funding, addTxs, marked } = markReimbursed(f, chosen, {
+    moveMoney: i.move_money, date, describe: (s) => c.tr('funding.reimburseDefault', { desc: s.description }),
+  });
+  const lines = marked.slice(0, MAX_REIMBURSE_LINES).map((s) => c.tr('nova.lineReimburse', { amount: c.money(s.amount), desc: s.description, date: s.date, account: c.acct(s.chargedAccount) }));
+  if (marked.length > MAX_REIMBURSE_LINES) lines.push(c.tr('nova.lineMore', { n: marked.length - MAX_REIMBURSE_LINES }));
+  if (i.move_money) {
+    const perAccount = new Map<string, number>();
+    for (const s of marked) perAccount.set(s.chargedAccount, roundCents((perAccount.get(s.chargedAccount) ?? 0) + s.amount));
+    for (const [id, amount] of perAccount) lines.push(c.tr('nova.lineReimburseMove', { amount: c.money(amount), from: c.acct(f.poolAccountId ?? ''), to: c.acct(id) }));
+  } else {
+    lines.push(c.tr('nova.lineReimburseMark', { n: marked.length, amount: c.money(roundCents(marked.reduce((sum, s) => sum + s.amount, 0))) }));
+  }
+  lines.push(c.tr('nova.lineDate', { date }));
+  return { title: c.tr('nova.titleTabReimburse', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds: [] } } };
+}
+
 function tabArchive(c: Ctx, i: Record<string, unknown>): Draft {
   const f = tabOf(c, i.tab);
   const closed = i.archived !== false;
@@ -559,6 +609,7 @@ const PLANNERS: Record<string, (c: Ctx, i: Record<string, unknown>) => Draft> = 
   group_tab_spend: tabSpend,
   group_tab_payback: tabPayback,
   group_tab_refund: tabRefund,
+  group_tab_reimburse: tabReimburse,
   group_tab_people: tabPeople,
   group_tab_archive: tabArchive,
   record_payback: recordPayback,

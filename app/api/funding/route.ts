@@ -4,7 +4,7 @@ import {
   upsertFunding,
   deleteFunding,
   getTransactions,
-  addTransaction,
+  addTransactions,
   deleteTransaction,
   getAccounts,
   persistChangedAccounts,
@@ -52,10 +52,9 @@ export const POST = withSession(async ({ accessToken, spreadsheetId, req }) => {
         await deleteTransaction(accessToken, spreadsheetId, old.id);
       }
     }
-    for (const tx of addTxs ?? []) {
-      await addTransaction(accessToken, spreadsheetId, tx);
-      working = applyTransactionToBalances(working, tx, 'apply');
-    }
+    // One append for all rows: a bulk reimbursement can add dozens at once.
+    await addTransactions(accessToken, spreadsheetId, addTxs ?? []);
+    for (const tx of addTxs ?? []) working = applyTransactionToBalances(working, tx, 'apply');
 
     await persistChangedAccounts(accessToken, spreadsheetId, accounts, working);
     invalidateMany(spreadsheetId, TX_CACHES);

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { planAction, pendingFingerprints, looksLikeApproval, type ActionEnv, type ActionPlan } from '../ai/actions';
 import { NOTE_MARK, actionNote } from '../ai/shared';
+import { runAdvisorTool } from '../ai/tools';
 import { allocateCents, participantOverpaid, participantOwed, groupFundingSpends } from '@/lib/funding';
 import { DEFAULT_TAX_SETTINGS } from '@/lib/utils';
 import type { Account, Funding, Loan, Split, Transaction } from '@/types';
@@ -251,6 +252,60 @@ describe('Nova actions — review fixes', () => {
   it('a capped payback waits for OK', () => {
     expect(plan('record_payback', { person: 'Quý Phạm', amount: 500 }).risky).toBe(true);
     expect(plan('record_payback', { person: 'Quý Phạm', amount: 20 }).risky).toBe(false);
+  });
+});
+
+describe('Nova actions — group vault reimbursement (Family Trip)', () => {
+  const row = (id: string, amount: number, account: string, at: string): Transaction =>
+    ({ id, date: at.slice(0, 10), description: id, amount, type: 'transfer', category: 'Funding', account, toAccount: '', createdAt: at });
+  const rows = [
+    row('flight', 900, 'card', '2026-10-01T10:00:00.000Z'),
+    row('hotel', 406.51, 'chk', '2026-10-02T10:00:00.000Z'),
+    row('taxi', 100, 'sav', '2026-10-03T10:00:00.000Z'), // paid from the pool's own account
+  ];
+  const trip: Funding = {
+    id: 'f-trip', description: 'Family Trip', account: 'sav', date: '2026-10-01', kind: 'real', poolAccountId: 'sav',
+    participants: [{ name: 'Me', contributed: 2700.13, isMe: true }], totalContributed: 2700.13, spent: 1406.51,
+    contributionTxId: '', spendTxIds: rows.map((r) => r.id), repayments: [], contributions: [], reimbursements: [], closed: false,
+  };
+  const env = (f = trip) => makeEnv({ fundings: [f], data: { ...makeEnv().data, transactions: rows } });
+  const run = (input: object, f = trip) => plan('group_tab_reimburse', { tab: 'Family Trip', ...input }, env(f));
+  const vault = (f: Funding) => JSON.parse(runAdvisorTool('accounts_and_tabs', {}, env(f))).groupTabs[0];
+
+  it('already done, all: a confirm card, status only, no rows', () => {
+    const p = run({ all: true, move_money: false });
+    expect(p.risky).toBe(true);
+    const b = p.request.body as FundingBody;
+    expect(b.addTxs).toEqual([]);
+    expect(b.removeTxIds).toEqual([]);
+    expect({ ...b.funding, reimbursements: [] }).toEqual(trip); // nothing but the status changes
+    expect(b.funding.reimbursements!.map((r) => [r.amount, r.noTransfer])).toEqual([[406.51, true], [900, true]]);
+    expect(p.lines.some((l) => l.includes('$1,306.51') && l.includes('No transaction'))).toBe(true);
+    expect(run({ all: true, move_money: false }).fp).toBe(p.fp); // Confirm re-plans to the same action
+    expect(run({ all: true, move_money: true }).fp).not.toBe(p.fp);
+    // Again: refused, so nothing can be written twice.
+    for (const move_money of [true, false]) expect(planAction('group_tab_reimburse', { tab: 'Family Trip', all: true, move_money }, env(b.funding)).ok).toBe(false);
+  });
+
+  it('move money, chosen ids: only those get a transfer', () => {
+    const b = run({ spending_ids: ['flight'], move_money: true }).request.body as FundingBody;
+    expect(b.addTxs).toMatchObject([{ type: 'transfer', category: 'FundingReimburse', amount: 900, account: 'sav', toAccount: 'card' }]);
+    expect(b.funding.reimbursements).toHaveLength(1);
+  });
+
+  it('asks instead of guessing', () => {
+    const fails = (input: object, f = trip) => expect(planAction('group_tab_reimburse', { tab: f.description, ...input }, env(f)).ok).toBe(false);
+    fails({ all: true });                                  // move_money unknown
+    fails({ move_money: false });                          // which spendings?
+    fails({ spending_ids: ['nope'], move_money: false });
+    fails({ spending_ids: ['taxi'], move_money: false });  // paid from the pool
+    fails({ all: true, move_money: false }, nyc);          // not a real pool
+  });
+
+  it('accounts_and_tabs lists each spending with its id and status', () => {
+    expect(vault(trip)).toMatchObject({ owedBack: 1306.51, spendings: [{ id: 'hotel', status: 'owed_back' }, { id: 'flight', status: 'owed_back' }, { id: 'taxi', status: 'paid_from_pool' }] });
+    const done = (run({ spending_ids: ['flight'], move_money: false }).request.body as FundingBody).funding;
+    expect(vault(done).spendings.find((x: { id: string }) => x.id === 'flight')).toMatchObject({ status: 'reimbursed', reimbursedAt: '2026-11-14', moneyMovedByApp: false });
   });
 });
 

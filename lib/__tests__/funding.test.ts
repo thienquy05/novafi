@@ -7,7 +7,7 @@ import {
   isRealPool, buildPoolContributionTx, participantsFromContributions, contributionsTotal, poolProgress,
   repointRealPoolAccount, planVirtualPoolEdit, referencedTxIds,
   FUNDING_REIMBURSE_CATEGORY, spendReimbursement, needsReimbursement, owedBackTotal, buildReimburseTx,
-  rebuildReimbursement, type FundingSpend, splitCents, defaultMyShare, shiftAutoSplit,
+  rebuildReimbursement, markReimbursed, undoReimbursement, type FundingSpend, splitCents, defaultMyShare, shiftAutoSplit,
 } from '@/lib/funding';
 import { applyTransactionToBalances, calcFundingHeld, calcFundingHeldByAccount } from '@/lib/calculations';
 import type { Account, Funding, FundingContribution, FundingParticipant, FundingRepayment, Transaction } from '@/types';
@@ -614,6 +614,55 @@ describe('reimbursing a real pool spend paid with another account', () => {
     expect(toPool).toEqual({ reimbursements: [], addTxs: [], removeTxIds: [first.tx.id] });
     expect(rebuildReimbursement(vault(), 'k1', { key: 'k9', chargedAccount: 'card2', amount: 1 }, 'y'))
       .toEqual({ reimbursements: [], addTxs: [], removeTxIds: [] });
+  });
+
+  describe('marking spends reimbursed', () => {
+    const opts = (moveMoney: boolean) => ({ moveMoney, date: '2026-06-12', describe: (x: FundingSpend) => `Payback: ${x.description}` });
+    const spends = [spend(), spend({ key: 'k2', amount: 10, chargedAccount: 'chk1' }), spend({ key: 'k3', chargedAccount: 'sav1' })];
+
+    it('"already done" records the status only: no transaction, and spent stays', () => {
+      const res = markReimbursed(vault({ spent: 190 }), spends, opts(false));
+      expect(res.addTxs).toEqual([]);
+      expect(res.marked.map((x) => x.key)).toEqual(['k1', 'k2']); // k3 was paid from the pool itself
+      expect(res.funding.spent).toBe(190);
+      expect(res.funding.reimbursements).toMatchObject([
+        { spendKey: 'k1', amount: 90, account: 'card1', date: '2026-06-12', noTransfer: true },
+        { spendKey: 'k2', amount: 10, account: 'chk1', noTransfer: true },
+      ]);
+      expect(owedBackTotal(res.funding, spends)).toBe(0);
+      expect(referencedTxIds([{ ...res.funding, spendTxIds: [] }])).toEqual([]); // no ledger row to look up
+    });
+
+    it('"move now" links one transfer per spend', () => {
+      const res = markReimbursed(vault(), spends, opts(true));
+      expect(res.addTxs.map((x) => [x.account, x.toAccount, x.amount])).toEqual([['sav1', 'card1', 90], ['sav1', 'chk1', 10]]);
+      expect(res.funding.reimbursements!.map((r) => r.id)).toEqual(res.addTxs.map((x) => x.id));
+      expect(res.funding.reimbursements!.some((r) => r.noTransfer)).toBe(false);
+    });
+
+    it('marking again changes nothing, in either mode; a later spend stays open', () => {
+      const once = markReimbursed(vault(), spends, opts(false)).funding;
+      for (const move of [true, false]) {
+        const again = markReimbursed(once, spends, opts(move));
+        expect(again.funding).toBe(once);
+        expect(again).toMatchObject({ addTxs: [], marked: [] });
+      }
+      expect(needsReimbursement(once, spend({ key: 'later' }))).toBe(true);
+    });
+
+    it('undo reverses a transfer only when marking created it', () => {
+      const marked = markReimbursed(vault(), [spend()], opts(false)).funding;
+      expect(undoReimbursement(marked, marked.reimbursements![0])).toMatchObject({ funding: { reimbursements: [] }, removeTxIds: [] });
+      const moved = markReimbursed(vault(), [spend()], opts(true));
+      expect(undoReimbursement(moved.funding, moved.funding.reimbursements![0]).removeTxIds).toEqual([moved.addTxs[0].id]);
+    });
+
+    it('editing a marked spend keeps it marked and never adds a transfer', () => {
+      const f = markReimbursed(vault(), [spend()], opts(false)).funding;
+      const res = rebuildReimbursement(f, 'k1', { key: 'k9', chargedAccount: 'card1', amount: 95 }, 'y');
+      expect(res).toMatchObject({ addTxs: [], removeTxIds: [], reimbursements: [{ spendKey: 'k9', amount: 95, noTransfer: true, date: '2026-06-12' }] });
+      expect(rebuildReimbursement(f, 'k1', { key: 'k9', chargedAccount: 'sav1', amount: 95 }, 'y')).toEqual({ reimbursements: [], addTxs: [], removeTxIds: [] });
+    });
   });
 
   it('keeps the payback record in sync with ledger edits and deletes', () => {
