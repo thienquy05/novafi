@@ -362,12 +362,12 @@ function splitExpense(c: Ctx, i: Record<string, unknown>): Draft {
   const rows = (Array.isArray(i.people) ? (i.people as Record<string, unknown>[]) : []).filter((p) => str(p?.name, 60));
   if (!rows.length) throw new PlanError('who shares it? give at least one person');
   const people = rows.map((p) => ({ ...personOf(c, p.name, i.new_people === true), amount: has(p.amount) ? numOf(p.amount, `amount for ${str(p.name, 60)}`) : null }));
-  if (new Set(people.map((p) => p.contact.id)).size !== people.length) throw new PlanError('the same person is listed twice');
+  if (new Set(people.map((p) => p.contact.id)).size !== people.length) throw new PlanError('the same person is listed twice', undefined, { code: 'sharesTwice', params: { name: '' } });
   const includeMe = i.include_me !== false;
   const totalIn = has(i.total) ? amountOf(i.total, 'total') : null;
   if (totalIn == null && people.some((p) => p.amount == null)) throw new PlanError('without a total, every person needs an amount');
   const { shares, myShare, over, total } = resolveSplit(totalIn, people.map((p) => p.amount), includeMe, has(i.my_share) ? numOf(i.my_share, 'my_share') : 0);
-  if (over) throw new PlanError('the shares add up to more than the total');
+  if (over) throw new PlanError('the shares add up to more than the total', undefined, { code: 'sharesOver', params: { sum: formatCurrency(roundCents(people.reduce((s, p) => s + (p.amount ?? 0), 0))), amount: formatCurrency(totalIn ?? 0) } });
   if (!(total > 0)) throw new PlanError('the total must be more than 0');
   const resolved = people.map((p, idx) => ({ ...p, amount: roundCents(shares[idx]) })).filter((p) => p.amount > 0);
   if (!resolved.length) throw new PlanError('nobody else has a share to pay back');
@@ -420,7 +420,7 @@ function saveBill(c: Ctx, i: Record<string, unknown>): Draft {
   if (typeof i.variable === 'boolean') next.variable = i.variable;
   if (!next.name) throw new PlanError('name is required');
   if (!(next.amount > 0)) throw new PlanError('amount is required');
-  if (!existing && c.env.data.bills.some((b) => fold(b.name) === fold(next.name))) throw new PlanError(`a bill named "${next.name}" already exists; pass bill to change it`);
+  if (!existing && c.env.data.bills.some((b) => fold(b.name) === fold(next.name))) throw new PlanError(`a bill named "${next.name}" already exists; pass bill to change it`, undefined, { code: 'exists', params: { name: next.name } });
   if (next.amount < billOthersShare(next) - 0.005) throw new PlanError('the amount is less than what the other people on this bill owe; change their shares with edit_bill_people first');
   return { title: saveTitle(c, 'bill', !existing, next.name), lines: saveLines(c, existing ? view(existing) : null, view(next)), risky: false, request: post('/api/bills', next) };
 }
@@ -609,7 +609,7 @@ function saveSubscription(c: Ctx, i: Record<string, unknown>): Draft {
   if (typeof i.active === 'boolean') next.isActive = i.active;
   if (!next.merchant) throw new PlanError('merchant is required');
   if (!(next.amount > 0)) throw new PlanError('amount is required');
-  if (!existing && subs.some((s) => fold(s.merchant) === fold(next.merchant))) throw new PlanError(`"${next.merchant}" is already tracked; pass subscription to change it`);
+  if (!existing && subs.some((s) => fold(s.merchant) === fold(next.merchant))) throw new PlanError(`"${next.merchant}" is already tracked; pass subscription to change it`, undefined, { code: 'exists', params: { name: next.merchant } });
   return { title: saveTitle(c, 'subscription', !existing, next.merchant), lines: saveLines(c, existing ? view(existing) : null, view(next)), risky: false, request: post('/api/subscriptions', next) };
 }
 

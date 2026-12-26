@@ -11,7 +11,7 @@ import { buildLoanTx } from '@/lib/loans';
 import { buildSplitTx, splitRemaining } from '@/lib/splits';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import {
-  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, needRead, personIn, pickByName, str, tabOf, ymd,
+  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, makeCtx, needRead, personIn, pickByName, str, tabOf, ymd,
   type ActionEnv, type ActionRequest, type Ctx, type Draft, type PlanResult,
 } from '@/lib/ai/actionCore';
 import { RECORD_PLANNERS, RECORD_TOOLS } from '@/lib/ai/actions-records';
@@ -177,6 +177,7 @@ export const ACTION_TOOLS = [
         amount: { type: 'number' },
         item_id: { type: 'string', description: 'The loan/split id from people_owed when the person has several open items.' },
         account: ACCOUNT('Account the money moved into/out of; default the item\'s own account'),
+        date: DATE,
         confirm_first: CONFIRM_FIRST,
       },
       required: ['person', 'amount'],
@@ -220,8 +221,13 @@ function knownStrings(env: ActionEnv): Set<string> {
 
 /** `guard` = extra current data the request doesn't carry (e.g. the row a delete removes), so a change to it also changes the fingerprint. */
 export function fingerprint(tool: string, request: ActionRequest | ActionRequest[], known: Set<string>, guard?: unknown): string {
-  const norm = JSON.stringify({ request, guard: guard ?? null }, (_k, v) =>
-    typeof v === 'string' && !known.has(v) && (GEN_ID.test(v) || ISO.test(v)) ? '#new' : v);
+  const isNew = (x: string) => !known.has(x) && (GEN_ID.test(x) || ISO.test(x));
+  // Keys too: a new spending's custom shares are stored under its createdAt.
+  const norm = JSON.stringify({ request, guard: guard ?? null }, (_k, v) => {
+    if (typeof v === 'string') return isNew(v) ? '#new' : v;
+    if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).some(isNew)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [isNew(k) ? '#new' : k, x]));
+    return v;
+  });
   return createHash('sha256').update(`${tool}\n${norm}`).digest('hex').slice(0, 12);
 }
 
@@ -551,7 +557,7 @@ function recordPayback(c: Ctx, i: Record<string, unknown>): Draft {
   const [storedName, contactId] = picked.kind === 'loan' ? [picked.loan.contactName, picked.loan.contactId] : [picked.split.contactName, picked.split.contactId];
   if (fold(who(storedName, contactId)) !== fold(query) && fold(storedName) !== fold(query)) c.flags.loose = true;
   const capped = requested > amount; // what gets saved differs from what the user said → wait for OK
-  const date = ymd(c.env.now);
+  const date = dateOf(i.date, c.env);
   const lines: string[] = [];
   if (picked.kind === 'loan') {
     const l = picked.loan;
@@ -604,14 +610,7 @@ export function planAction(tool: string, input: unknown, env: ActionEnv): PlanRe
   const planner = PLANNERS[tool];
   if (!planner) return { ok: false, error: 'unknown action' };
   const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const accountName = new Map(env.data.accounts.map((a) => [a.id, a.name]));
-  const ctx: Ctx = {
-    env,
-    flags: { loose: false },
-    tr: (k, p) => t(k, env.lang, p),
-    money: (n) => formatCurrency(n),
-    acct: (id) => accountName.get(id) ?? (id ? id : '—'),
-  };
+  const ctx = makeCtx(env);
   try {
     const d = planner(ctx, args);
     const requests = d.requests ?? [d.request];
@@ -620,7 +619,7 @@ export function planAction(tool: string, input: unknown, env: ActionEnv): PlanRe
     const fp = fingerprint(tool, requests.length === 1 ? requests[0] : requests, knownStrings(env), d.guard);
     return { ok: true, plan: { title: d.title, lines: d.lines, risky: d.risky || ctx.flags.loose, request: requests[0], requests, tool, fp } };
   } catch (e) {
-    if (e instanceof PlanError) return { ok: false, error: e.message, ...(e.options?.length ? { options: e.options } : {}) };
+    if (e instanceof PlanError) return { ok: false, error: e.message, ...(e.options?.length ? { options: e.options } : {}), ...(e.problem ? { problem: e.problem } : {}) };
     console.error('[nova action]', tool, e);
     return { ok: false, error: 'could not plan this action' };
   }

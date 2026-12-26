@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { planAction, pendingFingerprints, looksLikeApproval, type ActionEnv, type ActionPlan } from '../ai/actions';
 import { NOTE_MARK, actionNote } from '../ai/shared';
 import { runAdvisorTool } from '../ai/tools';
@@ -50,6 +50,18 @@ const plan = (tool: string, input: unknown, env = makeEnv()): ActionPlan => {
   return r.plan;
 };
 type FundingBody = { funding: Funding; addTxs: Transaction[]; removeTxIds: string[] };
+
+describe('Nova actions — fingerprint', () => {
+  it('a spending with custom shares can be confirmed later (its save time is not a change of data)', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+    const input = { tab: 'new york', amount: 70, account: 'chk', shares: [{ name: 'An', amount: 40 }] };
+    const shown = plan('group_tab_spend', input).fp;
+    vi.setSystemTime(NOW.getTime() + 5000);
+    expect(plan('group_tab_spend', input).fp).toBe(shown);
+    expect(plan('group_tab_spend', { ...input, shares: [{ name: 'An', amount: 41 }] }).fp).not.toBe(shown);
+    vi.useRealTimers();
+  });
+});
 
 describe('Nova actions — group tab re-split (New York trip: 7 → 9 people)', () => {
   const p = plan('group_tab_people', { tab: 'new york', add: ['Khoa', 'Linh'], split: 'equal' });

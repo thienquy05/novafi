@@ -17,6 +17,18 @@ describe('Nova card wording', () => {
   });
 
   it('uses the same placeholders in both languages', () => {
-    for (const key of leaves(en.nova, 'nova')) expect([key, holes(at(vi, key))]).toEqual([key, holes(at(en, key))]);
+    for (const key of [...leaves(en.nova, 'nova'), ...leaves(en.smartFill, 'smartFill'), ...leaves(en.quickAdd, 'quickAdd')]) expect([key, holes(at(vi, key))]).toEqual([key, holes(at(en, key))]);
+  });
+
+  it('has a question, note or message for everything Smart Fill can say', () => {
+    const keys = [
+      ...['amount', 'description', 'account', 'from', 'to', 'category', 'date', 'frequency', 'direction', 'person', 'tab', 'target'].map((x) => `need_${x}`),
+      ...['ambiguous', 'unknown', 'same'].map((x) => `why_${x}`),
+      ...['match', 'categoryPast', 'categoryAi', 'amount', 'date', 'photo'].map((x) => `note_${x}`),
+      ...[...['lib/ai/fill.ts', 'lib/ai/actionCore.ts', 'lib/ai/actions-edits.ts', 'lib/ai/actions-records.ts'].map((f) => readFileSync(f, 'utf8')).join('\n').matchAll(/new Problem\('(\w+)'|code: '(\w+)'(?=[,\s}])/g)].map((x) => x[1] ?? x[2]).filter((x) => !/^(match|categoryPast|categoryAi|amount|date|photo)$/.test(x)).map((x) => `problem_${x}`),
+      'problem_nothingToRepay', 'problem_generic',
+    ];
+    expect(keys.length).toBeGreaterThan(30);
+    for (const key of keys) for (const dict of [en, vi]) expect([key, typeof at(dict, `smartFill.${key}`)]).toEqual([key, 'string']);
   });
 });

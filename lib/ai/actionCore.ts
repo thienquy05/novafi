@@ -1,5 +1,6 @@
+import { t } from '@/lib/i18n';
 import { roundCents } from '@/lib/calculations';
-import { generateId } from '@/lib/utils';
+import { formatCurrency, generateId } from '@/lib/utils';
 import type { UndoSource } from '@/lib/ai/history';
 import { fold, nameMatches, type ToolEnv } from '@/lib/ai/tools';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
@@ -20,10 +21,12 @@ export type ActionPath =
 export type ActionRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: ActionPath; body: unknown };
 /** `requests` run in order through the write routes; `request` is the first one (most plans have exactly one). */
 export type ActionPlan = { tool: string; title: string; lines: string[]; risky: boolean; request: ActionRequest; requests: ActionRequest[]; fp: string };
-export type PlanResult = { ok: true; plan: ActionPlan } | { ok: false; error: string; options?: string[] };
+/** Why a plan was refused, for screens that explain it in the user's language (`error` itself is written for Nova). */
+export type PlanProblem = { code: 'ambiguous' | 'unknown' | 'unavailable' | 'exists' | 'sharesOver' | 'sharesShort' | 'sharesTwice' | 'notInTab' | 'fixedTab'; params?: Record<string, string> };
+export type PlanResult = { ok: true; plan: ActionPlan } | { ok: false; error: string; options?: string[]; problem?: PlanProblem };
 
 export class PlanError extends Error {
-  constructor(message: string, public options?: string[]) { super(message); }
+  constructor(message: string, public options?: string[], public problem?: PlanProblem) { super(message); }
 }
 
 export const CONFIRM_FIRST = {
@@ -51,7 +54,12 @@ export function dateOf(v: unknown, env: ActionEnv): string {
 }
 
 /** Set when a name was matched loosely (word prefix, not the exact name): the plan then waits for the user's OK. */
-export type Flags = { loose: boolean };
+export type Flags = { loose: boolean; matches?: { said: string; found: string }[] };
+
+export function flagLoose(flags: Flags, said: string, found: string) {
+  flags.loose = true;
+  (flags.matches ??= []).push({ said, found });
+}
 
 /** One match by exact (accent/case-folded) name, else a unique word-prefix match (flagged as loose); otherwise list the options. */
 export function pickByName<T>(items: T[], name: (x: T) => string, query: string, what: string, flags: Flags): T {
@@ -62,10 +70,10 @@ export function pickByName<T>(items: T[], name: (x: T) => string, query: string,
   // Word-prefix only ("quy" ~ "Quý Phạm"); never a substring, so "An" can't land on "Lan".
   const loose = exact.length ? exact : items.filter((x) => nameMatches(name(x), query));
   if (loose.length === 1) {
-    flags.loose = true;
+    flagLoose(flags, str(query), name(loose[0]));
     return loose[0];
   }
-  throw new PlanError(loose.length ? `${what} "${query}" is ambiguous` : `no ${what} matching "${query}"`, (loose.length ? loose : items).map(name).slice(0, 30));
+  throw new PlanError(loose.length ? `${what} "${query}" is ambiguous` : `no ${what} matching "${query}"`, (loose.length ? loose : items).map(name).slice(0, 30), { code: loose.length ? 'ambiguous' : 'unknown' });
 }
 
 export function accountOf(c: Ctx, query: unknown, what = 'account'): Account {
@@ -89,13 +97,24 @@ export function categoryOf(env: ActionEnv, type: 'expense' | 'income', query: un
   const q = str(query, 60);
   if (!q) return type === 'expense' ? 'Other' : 'Other Income';
   const hit = list.find((c) => fold(c) === fold(q));
-  if (!hit) throw new PlanError(`unknown ${type} category "${q}"`, list);
+  if (!hit) throw new PlanError(`unknown ${type} category "${q}"`, list, { code: 'unknown' });
   return hit;
 }
 
 /** What a planner returns: one `request`, or several `requests` that run in order. */
 export type Draft = { title: string; lines: string[]; risky: boolean; guard?: unknown } & ({ request: ActionRequest; requests?: undefined } | { requests: ActionRequest[]; request?: undefined });
 export type Ctx = { env: ActionEnv; flags: Flags; tr: (k: string, p?: Record<string, string | number>) => string; money: (n: number) => string; acct: (id: string) => string };
+
+export function makeCtx(env: ActionEnv): Ctx {
+  const accountName = new Map(env.data.accounts.map((a) => [a.id, a.name]));
+  return {
+    env,
+    flags: { loose: false },
+    tr: (k, p) => t(k, env.lang, p),
+    money: (n) => formatCurrency(n),
+    acct: (id) => accountName.get(id) ?? (id ? id : '—'),
+  };
+}
 
 // ── Shared by the planners ────────────────────────────────────────────────────
 
@@ -118,7 +137,7 @@ export function dayOf(v: unknown, field: string): string {
 
 export function needRead(c: Ctx, ...names: string[]) {
   const down = names.filter((n) => c.env.unavailable?.includes(n));
-  if (down.length) throw new PlanError(`${down.join(', ')} could not be read right now; try again`);
+  if (down.length) throw new PlanError(`${down.join(', ')} could not be read right now; try again`, undefined, { code: 'unavailable' });
 }
 
 /** A person from the people list; an unknown name is only added when the caller allows it. */
@@ -127,15 +146,17 @@ export function personOf(c: Ctx, query: unknown, createIfMissing: boolean): { co
   const q = str(query, 60);
   const names = c.env.contacts.map((x) => x.name).slice(0, 40);
   if (!q) throw new PlanError('person is required', names);
+  const byId = c.env.contacts.find((x) => x.id === q);
+  if (byId) return { contact: byId };
   const exact = c.env.contacts.filter((x) => fold(x.name) === fold(q));
   if (exact.length === 1) return { contact: exact[0] };
   const loose = exact.length ? exact : c.env.contacts.filter((x) => nameMatches(x.name, q));
   if (loose.length === 1) {
-    c.flags.loose = true;
+    flagLoose(c.flags, q, loose[0].name);
     return { contact: loose[0] };
   }
-  if (loose.length > 1) throw new PlanError(`person "${q}" is ambiguous`, loose.map((x) => x.name));
-  if (!createIfMissing) throw new PlanError(`"${q}" is not in the user's people list; ask the user whether to add them as a new person`, names);
+  if (loose.length > 1) throw new PlanError(`person "${q}" is ambiguous`, loose.map((x) => x.name), { code: 'ambiguous' });
+  if (!createIfMissing) throw new PlanError(`"${q}" is not in the user's people list; ask the user whether to add them as a new person`, names, { code: 'unknown' });
   const contact: Contact = { id: generateId(), name: q, createdAt: new Date().toISOString() };
   return { contact, create: post('/api/contacts', contact) };
 }

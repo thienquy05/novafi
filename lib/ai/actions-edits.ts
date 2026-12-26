@@ -149,21 +149,21 @@ export function sharesOf(c: Ctx, f: Funding, amount: number, i: Record<string, u
   const myShare = i.my_share == null ? null : roundCents(Number(i.my_share));
   if (myShare != null && (!Number.isFinite(myShare) || myShare < 0 || myShare > amount)) throw new PlanError('my_share must be between 0 and the amount');
   if (!given.length) return myShare == null ? null : { mine: myShare };
-  if (!f.autoSplit) throw new PlanError('only an open tab splits each spending per person; in this tab use my_share for the user\'s part, or change the pledges with group_tab_people');
+  if (!f.autoSplit) throw new PlanError('only an open tab splits each spending per person; in this tab use my_share for the user\'s part, or change the pledges with group_tab_people', undefined, { code: 'fixedTab' });
 
   const fixed = new Map<FundingParticipant, number>();
   if (myShare != null && me) fixed.set(me, myShare);
   for (const x of given) {
     const name = str(x?.name, 60);
     const who = isMeWord(name) ? me : personIn(c, f, name);
-    if (!who) throw new PlanError('the user is not part of this tab');
-    if (fixed.has(who)) throw new PlanError(`${name} is listed twice`);
+    if (!who) throw new PlanError('the user is not part of this tab', undefined, { code: 'notInTab' });
+    if (fixed.has(who)) throw new PlanError(`${name} is listed twice`, undefined, { code: 'sharesTwice', params: { name } });
     fixed.set(who, numOf(x?.amount, `amount for ${name}`));
   }
   const total = sum([...fixed.values()]);
   const rest = f.participants.filter((p) => !fixed.has(p));
-  if (total > amount + 0.005) throw new PlanError(`the shares add up to ${formatCurrency(total)}, more than the ${formatCurrency(amount)} bill`);
-  if (!rest.length && Math.abs(total - amount) > 0.005) throw new PlanError(`the shares add up to ${formatCurrency(total)} but the bill is ${formatCurrency(amount)}`);
+  if (total > amount + 0.005) throw new PlanError(`the shares add up to ${formatCurrency(total)}, more than the ${formatCurrency(amount)} bill`, undefined, { code: 'sharesOver', params: { sum: formatCurrency(total), amount: formatCurrency(amount) } });
+  if (!rest.length && Math.abs(total - amount) > 0.005) throw new PlanError(`the shares add up to ${formatCurrency(total)} but the bill is ${formatCurrency(amount)}`, undefined, { code: 'sharesShort', params: { sum: formatCurrency(total), amount: formatCurrency(amount) } });
   const parts = splitCents(roundCents(amount - total), rest.length);
   const shareOf = (p: FundingParticipant) => fixed.get(p) ?? parts[rest.indexOf(p)] ?? 0;
   return { mine: me ? shareOf(me) : 0, otherShares: f.participants.filter((p) => !p.isMe).map(shareOf) };
