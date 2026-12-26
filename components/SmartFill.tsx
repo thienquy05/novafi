@@ -336,10 +336,10 @@ export function SmartFill({ onForm, onBill, tab, form, onFields, placeholder, on
           </button>
         </div>
         {/* Always said before anything is sent; it makes room once a reading is on screen. */}
-        <p id={privacyId} className={cn(info && !showPrivacy && !focused && 'sr-only', 'mt-1 ml-1 text-[11px] font-medium leading-4 text-slate-500 dark:text-slate-400')}>
-          {t(showPrivacy ? (form ? 'formFill.privacy' : 'smartFill.privacy') : form ? 'formFill.short' : autoSave === undefined ? 'smartFill.privacyShort' : 'smartFill.autoShort')}{' '}
-          {showPrivacy && !form && `${t(autoSave === undefined ? 'smartFill.confirmLong' : 'smartFill.autoLong')} `}
-          <button type="button" aria-expanded={showPrivacy} onClick={() => setShowPrivacy(!showPrivacy)} className="hit-area font-bold text-indigo-600 dark:text-indigo-400 underline underline-offset-2">{t(showPrivacy ? 'smartFill.less' : 'smartFill.what')}</button>
+        <p id={privacyId} className={cn(info && !showPrivacy && !focused && 'sr-only focus-within:not-sr-only', 'mt-1 ml-1 text-[11px] font-medium leading-4 text-slate-500 dark:text-slate-400')}>
+          {t(showPrivacy ? (form ? 'formFill.privacy' : 'smartFill.privacy') : form ? 'formFill.short' : autoSave ? 'smartFill.autoShort' : 'smartFill.privacyShort')}{' '}
+          {showPrivacy && !form && `${t(autoSave ? 'smartFill.autoLong' : 'smartFill.confirmLong')} `}
+          <button type="button" aria-expanded={showPrivacy} onClick={() => setShowPrivacy(!showPrivacy)} className="hit-area whitespace-nowrap font-bold text-indigo-600 dark:text-indigo-400 underline underline-offset-2">{t(showPrivacy ? 'smartFill.less' : 'smartFill.what')}</button>
         </p>
       </div>
 
