@@ -17,6 +17,7 @@ import { hasUnadded, mergePeople } from '@/lib/formFill';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
 import { BillsSkeleton } from '@/components/ui/Skeleton';
 import { FitText } from '@/components/ui/FitText';
+import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { Collapsible } from '@/components/ui/Collapsible';
 import { formatCurrency, formatDate, generateId, today, zonedNow, dateLocale } from '@/lib/utils';
 import { billToTransactionDefaults, calcPaycheckDeposited, myBillShare, billParticipants, billOthersShare, defaultBillPaymentAmount } from '@/lib/calculations';
@@ -123,7 +124,7 @@ function CashflowCalendar({ bills, paychecks, nowMs }: { bills: Bill[]; paycheck
   });
 
   // Localized weekday initials (was hard-coded English).
-  const weekdayFmt = new Intl.DateTimeFormat(dateLocale(lang), { weekday: 'short' });
+  const weekdayFmt = new Intl.DateTimeFormat(dateLocale(lang), { weekday: lang === 'vi' ? 'narrow' : 'short' });
   const DAY_LABELS = Array.from({ length: 7 }, (_, i) => weekdayFmt.format(new Date(2023, 0, 1 + i)).slice(0, 2));
 
   return (
@@ -236,16 +237,13 @@ function BillsTimeline({ bills, nowMs }: { bills: Bill[]; nowMs: number }) {
   }, []);
 
   return (
-    <Card className="p-4 sm:p-5">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">{t('bills.timeline', { month: now.toLocaleDateString(dateLocale(lang), { month: 'long' }) })}</h2>
-          {totalThisMonth > 0 && <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">{formatCurrency(totalThisMonth)} {t('bills.dueThisMonth')}</p>}
-        </div>
-        {Object.keys(dayToBills).length > 0 && (
-          <span className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30 px-2.5 py-1 rounded-lg whitespace-nowrap">{Object.keys(dayToBills).length === 1 ? t('bills.billCountOne') : t('bills.billCountMany', { n: Object.keys(dayToBills).length })}</span>
-        )}
-      </div>
+    <ExpandableCard
+      title={t('bills.timeline', { month: now.toLocaleDateString(dateLocale(lang), { month: 'long' }) })}
+      subtitle={totalThisMonth > 0 ? `${formatCurrency(totalThisMonth)} ${t('bills.dueThisMonth')}` : undefined}
+      badge={Object.keys(dayToBills).length > 0 ? (
+        <span className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30 px-2 py-0.5 rounded-lg whitespace-nowrap">{Object.keys(dayToBills).length === 1 ? t('bills.billCountOne') : t('bills.billCountMany', { n: Object.keys(dayToBills).length })}</span>
+      ) : undefined}
+    >
       <div ref={scrollRef} className="overflow-x-auto hide-scrollbar -mx-1 px-1">
         <div className="flex gap-1.5 pb-1" style={{ minWidth: 'max-content' }}>
           {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
@@ -269,7 +267,7 @@ function BillsTimeline({ bills, nowMs }: { bills: Bill[]; nowMs: number }) {
           })}
         </div>
       </div>
-    </Card>
+    </ExpandableCard>
   );
 }
 
@@ -867,9 +865,9 @@ export default function BillsPage() {
       />
 
       <div className="grid grid-cols-3 gap-3">
-        <Card className="p-4 sm:p-5 min-w-0">
+        <Card className="p-3 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.monthly')}</p>
-          <FitText loading={loading} maxSize={24} minSize={13} className="font-extrabold text-slate-900 dark:text-slate-100 mt-1.5">{formatCurrency(monthlyTotal)}</FitText>
+          <FitText loading={loading} maxSize={24} minSize={10} className="font-extrabold text-slate-900 dark:text-slate-100 mt-1.5">{formatCurrency(monthlyTotal)}</FitText>
           {/* The total sums YOUR share of split bills while each row headlines the
               full amount — say so, so the two numbers visibly reconcile. */}
           {activeBills.some((b) => billParticipants(b).length > 0) && (
@@ -937,7 +935,7 @@ export default function BillsPage() {
 
           {activeBills.length > 0 && (
             <div className="space-y-3">
-              <h2 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">{t('bills.active')} Bills</h2>
+              <h2 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">{t('bills.activeBills')}</h2>
               <div className="space-y-2.5">
                 {activeBills.map((bill) => {
                   const daysUntil = Math.ceil((parseLocalDate(bill.nextDue).getTime() - todayMidnight.getTime()) / 86400000);
@@ -1046,7 +1044,7 @@ export default function BillsPage() {
               <p className="text-xs text-indigo-700 dark:text-indigo-300 font-medium">{t('bills.variablePayHint')}</p>
             </div>
           )}
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">This will record an expense transaction and save a recurring template for quick re-use.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{t('bills.payRecordNote')}</p>
         </div>
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
           <div className="flex gap-3">

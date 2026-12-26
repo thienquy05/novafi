@@ -7,6 +7,7 @@ import {
   History, ArrowUpCircle, Shuffle, Calculator, Gift,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { PullToRefresh } from '@/components/PullToRefresh';
 import { Card, CardIcon } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -617,14 +618,12 @@ function StatementArbitrageCard({ items }: { items: StatementArbitrageItem[] }) 
 function LimitAdvisorCard({ advisories }: { advisories: LimitIncreaseAdvice[] }) {
   const { t } = useTranslation();
   return (
-    <Card>
-      <div className="flex items-center gap-3 mb-5">
-        <CardIcon tone="emerald"><ArrowUpCircle className="w-5 h-5" /></CardIcon>
-        <div>
-          <p className="text-base font-bold text-slate-900 dark:text-slate-100">{t('credit.advTitle')}</p>
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">{t('credit.advSub')}</p>
-        </div>
-      </div>
+    <ExpandableCard
+      icon={<ArrowUpCircle className="w-5 h-5" />}
+      iconWrapClass="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400"
+      title={t('credit.advTitle')}
+    >
+      <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">{t('credit.advSub')}</p>
       <div className="space-y-3">
         {advisories.map((a) => {
           const styleBefore = STATUS_STYLE[creditUtilStatus(a.currentUtil)];
@@ -651,7 +650,7 @@ function LimitAdvisorCard({ advisories }: { advisories: LimitIncreaseAdvice[] })
           );
         })}
       </div>
-    </Card>
+    </ExpandableCard>
   );
 }
 
@@ -708,14 +707,13 @@ function SmartPaymentPlanner({
           : t('credit.simNothing');
 
   return (
-    <Card>
-      <div className="flex items-center gap-3 mb-5">
-        <CardIcon tone="indigo"><Calculator className="w-5 h-5" /></CardIcon>
-        <div>
-          <p className="text-base font-bold text-slate-900 dark:text-slate-100">{t('credit.simTitle')}</p>
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">{t('credit.simSub', { pct: CREDIT_UTIL_TARGET })}</p>
-        </div>
-      </div>
+    <ExpandableCard
+      icon={<Calculator className="w-5 h-5" />}
+      iconWrapClass="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400"
+      title={t('credit.simTitle')}
+      subtitle={suggestion.suggested > 0 ? t('credit.simSuggested', { amount: formatCurrency(suggestion.suggested) }) : undefined}
+    >
+      <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">{t('credit.simSub', { pct: CREDIT_UTIL_TARGET })}</p>
 
       {/* Data constraint notice: planner estimates improve with 3+ months of history. */}
       {!hasEnoughData && (
@@ -790,7 +788,7 @@ function SmartPaymentPlanner({
           )}
         </div>
       )}
-    </Card>
+    </ExpandableCard>
   );
 }
 
@@ -908,14 +906,12 @@ function PlannerRow({ alloc }: { alloc: PaymentAllocation }) {
 function BalanceTransferCard({ advice }: { advice: BalanceTransferAdvice[] }) {
   const { t } = useTranslation();
   return (
-    <Card>
-      <div className="flex items-center gap-3 mb-5">
-        <CardIcon tone="rose"><Shuffle className="w-5 h-5" /></CardIcon>
-        <div>
-          <p className="text-base font-bold text-slate-900 dark:text-slate-100">{t('credit.bxTitle')}</p>
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">{t('credit.bxSub')}</p>
-        </div>
-      </div>
+    <ExpandableCard
+      icon={<Shuffle className="w-5 h-5" />}
+      iconWrapClass="bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400"
+      title={t('credit.bxTitle')}
+    >
+      <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">{t('credit.bxSub')}</p>
       <div className="space-y-3">
         {advice.map((a) => (
           <div key={a.account.id} className="rounded-2xl bg-slate-50 dark:bg-slate-700/40 border border-slate-100 dark:border-slate-700/60 p-4 space-y-1.5">
@@ -937,7 +933,7 @@ function BalanceTransferCard({ advice }: { advice: BalanceTransferAdvice[] }) {
           </div>
         ))}
       </div>
-    </Card>
+    </ExpandableCard>
   );
 }
 
@@ -953,11 +949,11 @@ function TipsCard() {
     { icon: Shuffle,       key: 'tip6' },
   ];
   return (
-    <Card>
-      <div className="flex items-center gap-3 mb-5">
-        <CardIcon tone="amber"><Lightbulb className="w-5 h-5" /></CardIcon>
-        <p className="text-base font-bold text-slate-900 dark:text-slate-100">{t('credit.tipsTitle')}</p>
-      </div>
+    <ExpandableCard
+      icon={<Lightbulb className="w-5 h-5" />}
+      iconWrapClass="bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
+      title={t('credit.tipsTitle')}
+    >
       <div className="space-y-4">
         {tips.map(({ icon: Icon, key }) => (
           <div key={key} className="flex gap-3">
@@ -971,6 +967,6 @@ function TipsCard() {
           </div>
         ))}
       </div>
-    </Card>
+    </ExpandableCard>
   );
 }

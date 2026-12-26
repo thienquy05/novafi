@@ -36,11 +36,7 @@ import { useAutoRefresh } from '@/hooks/useAutoRefresh';
 import { useTranslation } from '@/lib/i18n/context';
 import { peekCache, ensureResources } from '@/lib/client/store';
 
-const PERIOD_OPTIONS = [
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'weekly', label: 'Weekly' },
-  { value: 'yearly', label: 'Yearly' },
-];
+const PERIODS: Budget['period'][] = ['monthly', 'weekly', 'yearly'];
 
 function monthlyAmount(b: Budget): number {
   if (b.period === 'monthly') return b.amount;
@@ -568,24 +564,15 @@ export default function PlanningPage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('planning.budgets')}</h2>
-                <HelpHint label="What do these badges mean?" align="left">
+                <HelpHint label={t('planning.helpTitle')} align="left">
                   <p className="font-bold mb-2">{t('planning.helpTitle')}</p>
                   <ul className="space-y-1.5 list-none">
-                    <li>
-                      <span className="font-bold text-amber-300">~$X overshoot</span> — at your current daily pace,
-                      you&apos;re projected to spend $X over the budget by month-end.
-                    </li>
-                    <li>
-                      <span className="font-bold text-emerald-300">On pace</span> — pace stays inside the cap if today&apos;s rate holds.
-                    </li>
-                    <li>
-                      <span className="font-bold text-rose-300">$X over</span> — you&apos;ve already exceeded the budget this month.
-                    </li>
-                    <li>
-                      <span className="font-bold text-slate-300 dark:text-slate-600">+$X vs last mo</span> — month-over-month change in spending.
-                    </li>
+                    <li>{t('planning.helpOvershoot', { amount: 'X' })}</li>
+                    <li>{t('planning.helpOnPace')}</li>
+                    <li>{t('planning.helpOver', { amount: 'X' })}</li>
+                    <li>{t('planning.helpVsLastMo', { amount: 'X' })}</li>
                   </ul>
-                  <p className="mt-2 text-slate-300 dark:text-slate-600">Projection = (spent ÷ days elapsed) × days in month.</p>
+                  <p className="mt-2 text-slate-300">{t('planning.helpProjection')}</p>
                 </HelpHint>
               </div>
               <Button size="sm" onClick={openAddBudget} className="shadow-sm">
@@ -842,11 +829,11 @@ export default function PlanningPage() {
             <Select
               label={t('common.period')}
               value={budgetForm.period}
-              options={PERIOD_OPTIONS}
+              options={PERIODS.map((p) => ({ value: p, label: t(`formFill.v.${p}`) }))}
               onChange={(e) => setBudgetForm((f) => ({ ...f, period: e.target.value as Budget['period'] }))}
             />
             <Input
-              label={t('planning.limitPerPeriod', { period: budgetForm.period })}
+              label={t('planning.limitPerPeriod', { period: t(`formFill.v.${budgetForm.period}`) })}
               type="number"
               min="0"
               step="10"
@@ -1130,7 +1117,7 @@ function BucketRuleCard({ snapshot, onApply, t }: {
                     <span className="whitespace-nowrap">{formatCurrency(bar.actualAmount)} / {formatCurrency(bar.targetAmount)}</span>
                     {Math.abs(bar.deltaAmount) >= 1 && (
                       <span className={`whitespace-nowrap ${over ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        {over
+                        {bar.deltaAmount > 0
                           ? t('planning.ruleOver', { amount: formatCurrency(Math.abs(bar.deltaAmount)) })
                           : t('planning.ruleUnder', { amount: formatCurrency(Math.abs(bar.deltaAmount)) })}
                       </span>
@@ -1184,6 +1171,7 @@ function BudgetRealityCard({ suggestions, onApply }: {
     <ExpandableCard
       icon={<Zap className="w-5 h-5" />}
       iconWrapClass="bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
+      className="self-start w-full"
       title={t('planning.reallocTitle')}
       subtitle={t('planning.reallocSub', { months: suggestions[0].windowMonths })}
       badge={<span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">{suggestions.length}</span>}
@@ -1227,6 +1215,7 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
 }) {
   const { t, lang } = useTranslation();
   const controls = useDragControls();
+  const [showStats, setShowStats] = useState(false);
   return (
     <Reorder.Item value={budget} dragListener={false} dragControls={controls} className="list-none">
       <SwipeToDelete onDelete={() => onDelete(budget.id)}>
@@ -1254,7 +1243,7 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
 
         {/* Meta: budget amount per period + rolled-over deficit note, aligned under the name */}
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mb-3 pl-6 text-xs font-medium text-slate-500 dark:text-slate-400">
-          <span className="tabular-nums">{formatCurrency(budget.amount)}/{budget.period}</span>
+          <span className="tabular-nums">{formatCurrency(budget.amount)} · {t(`formFill.v.${budget.period}`)}</span>
           {budget.period !== 'monthly' && (
             <>
               <span className="text-slate-300 dark:text-slate-600">·</span>
@@ -1292,7 +1281,18 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
           const showOnTrack = !over && !willOvershoot && pct > 0 && !prevSpent;
           if (!showVsLast && !willOvershoot && !showOnTrack && !(categoryPct > 0) && !(rollingAvg > 0)) return null;
           return (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-700/60">
+            <>
+            <button
+              type="button"
+              onClick={() => setShowStats((v) => !v)}
+              aria-expanded={showStats}
+              className="mt-1 -mb-1 py-1.5 inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              {t('planning.details')}
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showStats ? 'rotate-180' : ''}`} />
+            </button>
+            <Collapsible open={showStats} className="mt-2">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-700/60">
               {showVsLast && (
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{t('charts.vsLastMo')}</p>
@@ -1326,11 +1326,13 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
               )}
               {rollingAvg > 0 && (
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">3mo avg</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{t('planning.avg3mo')}</p>
                   <p className={`text-xs font-bold mt-0.5 ${spent > rollingAvg * 1.1 ? 'text-rose-500 dark:text-rose-400' : spent < rollingAvg * 0.9 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}`}>{formatCurrency(rollingAvg)}</p>
                 </div>
               )}
             </div>
+            </Collapsible>
+            </>
           );
         })()}
       </Card>

@@ -564,7 +564,7 @@ export default function SettingsPage() {
             <div className="space-y-4">
               <ToggleRow
                 label={t('dashboard.liquidNetWorth')}
-                desc="Excludes long-term loan balances from the net worth headline. Full debt is still shown in the Liabilities card."
+                desc={t('settings.excludeLoansDesc')}
                 checked={settings.excludeLoansFromNetWorth}
                 onChange={() => update('excludeLoansFromNetWorth', !settings.excludeLoansFromNetWorth)}
               />
@@ -786,10 +786,9 @@ export default function SettingsPage() {
                 </details>
 
                 <div className="mt-4 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-100 dark:border-emerald-800/50">
-                  <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300 mb-1">Maximize Your Tax Savings</p>
+                  <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300 mb-1">{t('settings.taxTipTitle')}</p>
                   <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300 leading-relaxed">
-                    Pre-tax contributions to your 401(k), HSA, and IRA reduce your taxable income before brackets apply — every dollar contributed saves you money at your marginal rate.
-                    Raise your 401(k) % or HSA amount in <span className="font-bold">{t('settings.payrollDeductions')}</span> and re-open a paycheck to see the difference.
+                    {t('settings.taxTipBody', { section: t('settings.payrollDeductions') })}
                   </p>
                 </div>
               </div>

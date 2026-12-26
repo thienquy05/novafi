@@ -1,13 +1,14 @@
 'use client';
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, TrendingUp, Sparkles, DollarSign, Target, CreditCard } from 'lucide-react';
+import { AlertTriangle, TrendingUp, Sparkles, DollarSign, Target, CreditCard, ChevronDown } from 'lucide-react';
 import { formatCurrency, formatMonthsCovered } from '@/lib/utils';
 import { HEALTH_WEIGHTS, calcSavingsRate } from '@/lib/calculations';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from '@/lib/i18n/context';
 import { useIsDark } from '@/hooks/useIsDark';
 import { HelpHint } from '@/components/ui/HelpHint';
+import { Collapsible } from '@/components/ui/Collapsible';
 import { NovaAvatar } from './NovaAvatar';
 
 /** Theme-aware colors for recharts SVG props (set via JS, not Tailwind). */
@@ -476,6 +477,7 @@ function HealthRing({
 
 export function FinancialHealthScore({ data }: { data: HealthScoreData }) {
   const { t } = useTranslation();
+  const [showParts, setShowParts] = useState(false);
   const {
     score, savingsRate, emergencyFundMonths, overBudgetCount, budgetCount,
     dti, netWorthTrendPct, spendingCv, creditUtil, breakdown,
@@ -538,7 +540,18 @@ export function FinancialHealthScore({ data }: { data: HealthScoreData }) {
           gradeColor={gradeColors[grade]}
         />
       </div>
-      <div className="space-y-2.5">
+      <div>
+        <button
+          type="button"
+          onClick={() => setShowParts((v) => !v)}
+          aria-expanded={showParts}
+          className="-my-1.5 py-1.5 inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+        >
+          {t('charts.healthParts')}
+          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showParts ? 'rotate-180' : ''}`} />
+        </button>
+        <Collapsible open={showParts}>
+      <div className="space-y-2.5 pt-3">
         {components.map((c) => {
           const ratio = c.max > 0 ? c.score / c.max : 0;
           const barColor = ratio >= 0.8 ? 'bg-emerald-500' : ratio >= 0.6 ? 'bg-indigo-500' : ratio >= 0.4 ? 'bg-amber-500' : ratio >= 0.2 ? 'bg-orange-500' : 'bg-rose-500';
@@ -561,6 +574,8 @@ export function FinancialHealthScore({ data }: { data: HealthScoreData }) {
             </div>
           );
         })}
+      </div>
+        </Collapsible>
       </div>
     </div>
   );

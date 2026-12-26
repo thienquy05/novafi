@@ -429,7 +429,9 @@ export default function SavingsPage() {
                       </div>
                       <div className="flex justify-between text-sm font-bold text-slate-500 dark:text-slate-400">
                         <span className={negative ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}>{formatCurrency(current)} {t('savings.saved')}</span>
-                        <span>{formatCurrency(remaining)} {t('savings.toGo')}</span>
+                        {remaining > 0
+                          ? <span>{formatCurrency(remaining)} {t('savings.toGo')}</span>
+                          : <span className="text-emerald-600 dark:text-emerald-400">{t('savings.goalReached')}</span>}
                       </div>
                     </Card>
                   );

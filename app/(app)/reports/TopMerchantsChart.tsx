@@ -24,7 +24,7 @@ export default function TopMerchantsChart({ data }: { data: MerchantDatum[] }) {
         <YAxis
           type="category"
           dataKey="name"
-          width={96}
+          width={112}
           tick={{ fill: c.axis, fontSize: 11, fontWeight: 700 }}
           axisLine={false}
           tickLine={false}
