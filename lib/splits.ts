@@ -106,6 +106,83 @@ export function syncSplitTxRemoval(s: Split, tx: Transaction): Split | null {
   return null;
 }
 
+// ── Editing a whole split group ───────────────────────────────────────────────
+
+export type SplitGroupEdit = {
+  /** Current members of the group (same billId + date). */
+  originals: Split[];
+  /** Everyone who shares it after the edit (amount > 0). Members left out are deleted. */
+  members: { contactId: string; name: string; amount: number }[];
+  description: string;
+  date: string;
+  account: string;
+  category: string;
+  /** The user's own share, and its current expense row if there is one. */
+  myShare: number;
+  myTx?: Transaction;
+  frontedDescription: (name: string) => string;
+};
+export type SplitGroupRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: '/api/transactions' | '/api/splits'; body: unknown };
+
+/**
+ * The write requests, in order, for editing a split group — used by the Transactions
+ * page and Nova. The user's own expense row is updated / created / deleted first; then
+ * each member's record is updated, and the transfer that fronted their share is rebuilt
+ * only when something it shows changed. Paybacks are never touched.
+ */
+export function planSplitGroupEdit(e: SplitGroupEdit): SplitGroupRequest[] {
+  const { originals, members, description, date, account, category, myTx } = e;
+  const requests: SplitGroupRequest[] = [];
+  const mine = roundCents(e.myShare);
+  let myShareTxId = '';
+  if (mine > 0 && myTx) {
+    myShareTxId = myTx.id;
+    const updated: Transaction = { ...myTx, description, amount: mine, type: 'expense', category, account, date };
+    if (myTx.description !== description || roundCents(myTx.amount) !== mine || myTx.category !== category || myTx.account !== account || myTx.date !== date) {
+      requests.push({ method: 'PUT', path: '/api/transactions', body: { original: myTx, updated } });
+    }
+  } else if (mine > 0) {
+    const tx: Transaction = { id: generateId(), date, description, amount: mine, type: 'expense', category, account, createdAt: new Date().toISOString() };
+    myShareTxId = tx.id;
+    requests.push({ method: 'POST', path: '/api/transactions', body: tx });
+  } else if (myTx) {
+    requests.push({ method: 'DELETE', path: '/api/transactions', body: { id: myTx.id } });
+  }
+
+  const used = new Set<string>();
+  for (const m of members) {
+    const amount = roundCents(m.amount);
+    const orig = originals.find((o) => o.contactId === m.contactId && !used.has(o.id));
+    const front = () => (account ? buildSplitTx('cashOut', amount, account, e.frontedDescription(m.name), date) : null);
+    if (!orig) {
+      const tx = front();
+      const split: Split = {
+        id: generateId(), billId: originals[0]?.billId ?? newOneOffGroupId(), billName: description, contactId: m.contactId, contactName: m.name, amount,
+        category, account, date, settled: false, settledDate: '', repaidAmount: 0, repaymentTxIds: [], frontedTxId: tx?.id ?? '', settleTxId: '', myShareTxId,
+      };
+      requests.push({ method: 'POST', path: '/api/splits', body: tx ? { split, tx } : split });
+      continue;
+    }
+    used.add(orig.id);
+    const cashSame = roundCents(orig.amount) === amount && orig.account === account && orig.date === date && orig.billName === description && orig.contactName === m.name;
+    if (cashSame) {
+      if (orig.category === category && (orig.myShareTxId ?? '') === myShareTxId) continue;
+      requests.push({ method: 'POST', path: '/api/splits', body: { ...orig, category, myShareTxId } });
+      continue;
+    }
+    // A record with an account but no fronted row is note-only on purpose (its cash is booked
+    // elsewhere, e.g. a loan payment), so it only gets one when the account itself changes.
+    const tx = orig.frontedTxId || orig.account !== account ? front() : null;
+    const updated: Split = {
+      ...recomputeSettlement(orig, amount, orig.repaidAmount || 0),
+      contactName: m.name, billName: description, account, date, category, frontedTxId: tx?.id ?? '', myShareTxId,
+    };
+    requests.push({ method: 'PUT', path: '/api/splits', body: { updated, newTx: tx ?? undefined, removeTxId: orig.frontedTxId || undefined } });
+  }
+  for (const o of originals) if (!used.has(o.id)) requests.push({ method: 'DELETE', path: '/api/splits', body: { id: o.id } });
+  return requests;
+}
+
 // "Per-person" entry mode (the inverse of computeSplitShares' divide mode): each
 // person's amount is typed explicitly and the group TOTAL is the sum, rather than
 // a known total being divided. Blank entries count as 0 (no auto-divide). When

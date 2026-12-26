@@ -104,6 +104,7 @@ function ActionCardView({ card, locked, onConfirm, onCancel }: { card: ActionCar
     running: 'ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-800',
     done: 'ring-emerald-200 dark:ring-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30',
     failed: 'ring-rose-200 dark:ring-rose-800 bg-rose-50/60 dark:bg-rose-950/30',
+    unsaved: 'ring-amber-200 dark:ring-amber-800 bg-amber-50/60 dark:bg-amber-950/30',
     changed: 'ring-amber-200 dark:ring-amber-800 bg-amber-50/60 dark:bg-amber-950/30',
     cancelled: 'ring-slate-200 dark:ring-slate-700 bg-slate-50 dark:bg-slate-800/60 opacity-75',
     replaced: 'ring-slate-200 dark:ring-slate-700 bg-slate-50 dark:bg-slate-800/60 opacity-75',
@@ -135,11 +136,11 @@ function ActionCardView({ card, locked, onConfirm, onCancel }: { card: ActionCar
             'text-slate-500 dark:text-slate-400': card.status === 'running' || card.status === 'queued' || card.status === 'cancelled' || card.status === 'replaced',
             'text-emerald-700 dark:text-emerald-300': card.status === 'done',
             'text-rose-700 dark:text-rose-300': card.status === 'failed',
-            'text-amber-700 dark:text-amber-300': card.status === 'changed',
+            'text-amber-700 dark:text-amber-300': card.status === 'changed' || card.status === 'unsaved',
           })}>
             {(card.status === 'running' || card.status === 'queued') && <Loader2 className="w-3.5 h-3.5 shrink-0 motion-safe:animate-spin" />}
             {card.status === 'done' && <Check className="w-3.5 h-3.5 shrink-0" />}
-            {(card.status === 'failed' || card.status === 'changed') && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+            {(card.status === 'failed' || card.status === 'changed' || card.status === 'unsaved') && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
             {(card.status === 'cancelled' || card.status === 'replaced') && <Ban className="w-3.5 h-3.5 shrink-0" />}
             {t(`advisor.action_${card.status}`)}
           </p>
@@ -267,7 +268,8 @@ export function NovaChat() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ tool: card.tool, input: card.input, fp: card.fp }),
             });
-            status = res.ok ? 'done' : res.status === 409 ? 'changed' : 'failed';
+            const error = res.ok ? null : ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
+            status = res.ok ? 'done' : res.status === 409 ? 'changed' : error === 'not_saved' ? 'unsaved' : 'failed';
           } catch { /* network error: outcome unknown → failed ("check the page") */ }
           setStatus(card.id, status);
           if (status !== 'done') {

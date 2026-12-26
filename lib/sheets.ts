@@ -110,7 +110,7 @@ const FUNDING_HEADER = [
   'id', 'description', 'account', 'date', 'participants_json',
   'total_contributed', 'spent', 'contribution_tx_id', 'spend_tx_ids', 'closed',
   'repayments_json', 'kind', 'pool_account_id', 'target', 'contributions_json',
-  'reimbursements_json', 'auto_split',
+  'reimbursements_json', 'auto_split', 'default_category', 'spend_shares_json',
 ];
 // A `values.get` against a tab that doesn't exist fails with HTTP 400 ("Unable
 // to parse range"). We use that to distinguish "tab not provisioned yet" (lazy-
@@ -937,7 +937,7 @@ export async function getFundings(
   try {
     const res = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: 'Funding!A2:Q1000',
+      range: 'Funding!A2:S1000',
     });
     return (res.data.values ?? []).map((r) => {
       let participants: Funding['participants'] = [];
@@ -949,6 +949,8 @@ export async function getFundings(
       let reimbursements: Funding['reimbursements'] = [];
       try { reimbursements = JSON.parse(String(r[15] || '[]')); } catch { reimbursements = []; }
       // Legacy rows (pre-real-pool) have no kind column → they're virtual.
+      let spendShares: Funding['spendShares'];
+      try { spendShares = r[18] ? JSON.parse(String(r[18])) : undefined; } catch { spendShares = undefined; }
       const kind: Funding['kind'] = r[11] === 'real' ? 'real' : 'virtual';
       return {
         id: r[0] ?? '',
@@ -968,6 +970,8 @@ export async function getFundings(
         contributions,
         reimbursements,
         ...(r[16] === 'true' ? { autoSplit: true } : {}),
+        ...(r[17] ? { defaultCategory: String(r[17]) } : {}),
+        ...(spendShares ? { spendShares } : {}),
       };
     });
   } catch (err) {
@@ -995,6 +999,8 @@ export async function upsertFunding(
         JSON.stringify(funding.contributions ?? []),
         JSON.stringify(funding.reimbursements ?? []),
         funding.autoSplit ? 'true' : '',
+        funding.defaultCategory ?? '',
+        Object.keys(funding.spendShares ?? {}).length ? JSON.stringify(funding.spendShares) : '',
       ]]);
 }
 
@@ -1457,6 +1463,128 @@ export async function deleteSubscription(
   await deleteRowById(accessToken, spreadsheetId, 'Subscriptions', id, 'I');
 }
 
+// ── All-or-nothing writes ─────────────────────────────────────────────────────
+// `spreadsheets.batchUpdate` applies every request or none ("if any request is not
+// valid, the entire request fails and nothing is applied"), across tabs. Bulk edits
+// and undo go through it so they can never be left half done.
+
+type Cell = string | number | boolean;
+type SheetRequest = Record<string, unknown>;
+
+const cellData = (v: Cell) =>
+  v === '' ? {} : { userEnteredValue: typeof v === 'number' ? { numberValue: v } : typeof v === 'boolean' ? { boolValue: v } : { stringValue: v } };
+
+/** Overwrite cells starting at a data row (0 = first row under the header). */
+const updateCellsRequest = (sheetId: number, dataRow: number, columnIndex: number, values: Cell[]): SheetRequest => ({
+  updateCells: { start: { sheetId, rowIndex: dataRow + 1, columnIndex }, rows: [{ values: values.map(cellData) }], fields: 'userEnteredValue' },
+});
+
+/** The saved rows are not what the caller expected (edited or deleted since). Nothing was written. */
+export class RowsChangedError extends Error {}
+
+export type CategoryUpdate = { id: string; from: string; to: string };
+
+/**
+ * Set the category of many transactions and split records in ONE atomic write that
+ * touches nothing but the category cells. Every row must still exist and still have
+ * its `from` category, otherwise RowsChangedError is thrown and nothing is written.
+ */
+export async function setCategories(
+  accessToken: string,
+  spreadsheetId: string,
+  updates: { transactions: CategoryUpdate[]; splits: CategoryUpdate[] },
+): Promise<void> {
+  const sheets = getSheetsClient(accessToken);
+  const jobs = [
+    { tab: 'Transactions', column: 5, items: updates.transactions },
+    { tab: 'Splits', column: 6, items: updates.splits },
+  ].filter((j) => j.items.length);
+  if (!jobs.length) return;
+  const res = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: jobs.map((j) => `${j.tab}!A2:${columnLetter(j.column)}`), valueRenderOption: 'UNFORMATTED_VALUE' });
+  const requests: SheetRequest[] = [];
+  for (const [n, { tab, column, items }] of jobs.entries()) {
+    const sheetId = await getSheetId(sheets, spreadsheetId, tab);
+    if (sheetId === null) throw new RowsChangedError(`${tab} is missing`);
+    const rows = (res.data.valueRanges?.[n]?.values ?? []) as Cell[][];
+    const byId = new Map(items.map((u) => [u.id, u]));
+    const found = new Set<string>();
+    rows.forEach((r, i) => {
+      const u = byId.get(String(r?.[0] ?? ''));
+      if (!u) return;
+      if (String(r[column] ?? '') !== u.from) throw new RowsChangedError(`${tab} ${u.id} changed`);
+      found.add(u.id);
+      requests.push(updateCellsRequest(sheetId, i, column, [u.to]));
+    });
+    const missing = items.find((u) => !found.has(u.id));
+    if (missing) throw new RowsChangedError(`${tab} ${missing.id} is gone`);
+  }
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+}
+
+const columnLetter = (index: number) => String.fromCharCode(65 + index);
+
+// ── Nova action history (undo) ────────────────────────────────────────────────
+// Each confirmed Nova action stores the raw rows it changed, before and after
+// (lib/ai/history.ts), in the NovaActions tab. Raw rows keep this independent of
+// record types: undo writes back exactly the cells that were there.
+
+/** Data rows of several tabs in one read, by tab name; a tab that doesn't exist yet is []. */
+export async function readRawTabs(accessToken: string, spreadsheetId: string, tabs: readonly string[]): Promise<Record<string, Cell[][]>> {
+  const sheets = getSheetsClient(accessToken);
+  const out: Record<string, Cell[][]> = Object.fromEntries(tabs.map((t) => [t, []]));
+  const existing: string[] = [];
+  for (const t of tabs) if ((await getSheetId(sheets, spreadsheetId, t)) !== null) existing.push(t);
+  if (!existing.length) return out;
+  const res = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: existing.map((t) => `${t}!A2:Z`), valueRenderOption: 'UNFORMATTED_VALUE' });
+  existing.forEach((t, i) => { out[t] = (res.data.valueRanges?.[i]?.values ?? []) as Cell[][]; });
+  return out;
+}
+
+export type RawWrites = {
+  /** Overwrite cells of an existing row. `row` is the data-row index from readRawTabs. */
+  cells: { tab: string; row: number; column: number; values: Cell[] }[];
+  deletes: { tab: string; row: number }[];
+  appends: { tab: string; values: Cell[] }[];
+};
+
+/** Apply raw cell writes, appends and row deletes as one atomic write. */
+export async function writeRawRows(accessToken: string, spreadsheetId: string, w: RawWrites): Promise<void> {
+  const sheets = getSheetsClient(accessToken);
+  const idOf = async (tab: string) => {
+    const id = await getSheetId(sheets, spreadsheetId, tab);
+    if (id === null) throw new RowsChangedError(`${tab} is missing`);
+    return id;
+  };
+  const requests: SheetRequest[] = [];
+  for (const c of w.cells) requests.push(updateCellsRequest(await idOf(c.tab), c.row, c.column, c.values));
+  for (const a of w.appends) requests.push({ appendCells: { sheetId: await idOf(a.tab), rows: [{ values: a.values.map(cellData) }], fields: 'userEnteredValue' } });
+  // Requests run in order: deletes go last and bottom-up, so no row index above has moved.
+  for (const d of [...w.deletes].sort((a, b) => b.row - a.row)) {
+    requests.push({ deleteDimension: { range: { sheetId: await idOf(d.tab), dimension: 'ROWS', startIndex: d.row + 1, endIndex: d.row + 2 } } });
+  }
+  if (requests.length) await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+}
+
+export const NOVA_ACTIONS_TAB = 'NovaActions';
+const NOVA_ACTIONS_HEADER = ['id', 'created_at', 'tool', 'title', 'undone_at', 'changes_json'];
+
+/** Append one history row and drop the oldest beyond `keep`. */
+export async function appendNovaAction(accessToken: string, spreadsheetId: string, row: string[], keep: number): Promise<void> {
+  const sheets = getSheetsClient(accessToken);
+  await ensureSheet(sheets, spreadsheetId, NOVA_ACTIONS_TAB, NOVA_ACTIONS_HEADER);
+  await sheets.spreadsheets.values.append({
+    spreadsheetId, range: `${NOVA_ACTIONS_TAB}!A1`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [row] },
+  });
+  const ids = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${NOVA_ACTIONS_TAB}!A2:A` });
+  const extra = (ids.data.values ?? []).length - keep;
+  const sheetId = extra > 0 ? await getSheetId(sheets, spreadsheetId, NOVA_ACTIONS_TAB) : null;
+  if (sheetId === null) return;
+  await sheets.spreadsheets.batchUpdate({
+    spreadsheetId,
+    requestBody: { requests: [{ deleteDimension: { range: { sheetId, dimension: 'ROWS', startIndex: 1, endIndex: 1 + extra } } }] },
+  });
+}
+
 // ── Delete All Data ───────────────────────────────────────────────────────────
 
 // Clears every data row from every known sheet tab (keeps headers).
@@ -1483,6 +1611,7 @@ export async function deleteAllData(
     'Subscriptions',
     'Holdings',
     'NetWorthHistory',
+    'NovaActions',
   ];
 
   // Fetch metadata once to know which tabs actually exist.

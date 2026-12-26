@@ -132,7 +132,26 @@ export function createMockSheetsClient() {
       }),
       batchUpdate: async (p: Params) => {
         const b = book(p.spreadsheetId);
-        const requests = (p.requestBody?.requests ?? []) as Record<string, { properties?: { title: string }; range?: { sheetId: number; dimension: string; startIndex: number; endIndex: number } }>[];
+        type CellReq = { userEnteredValue?: { stringValue?: string; numberValue?: number; boolValue?: boolean } };
+        const requests = (p.requestBody?.requests ?? []) as Record<string, {
+          properties?: { title: string };
+          range?: { sheetId: number; dimension: string; startIndex: number; endIndex: number };
+          start?: { sheetId: number; rowIndex: number; columnIndex: number };
+          sheetId?: number;
+          rows?: { values: CellReq[] }[];
+        }>[];
+        const byId = (id: number | undefined) => {
+          const tab = [...b.values()].find((t) => t.id === id);
+          if (!tab) throw Object.assign(new Error(`No grid with id: ${id}`), { code: 400 });
+          return tab;
+        };
+        const cell = (c: CellReq): Cell => c.userEnteredValue?.stringValue ?? c.userEnteredValue?.numberValue ?? c.userEnteredValue?.boolValue ?? '';
+        // Google applies all requests or none: check every target tab before touching anything.
+        for (const r of requests) {
+          if (r.updateCells) byId(r.updateCells.start?.sheetId);
+          if (r.appendCells) byId(r.appendCells.sheetId);
+          if (r.deleteDimension) byId(r.deleteDimension.range?.sheetId);
+        }
         for (const req of requests) {
           if (req.addSheet?.properties) {
             const title = req.addSheet.properties.title;
@@ -141,6 +160,16 @@ export function createMockSheetsClient() {
             const { sheetId, startIndex, endIndex } = req.deleteDimension.range;
             const tab = [...b.values()].find((t) => t.id === sheetId);
             tab?.rows.splice(startIndex, endIndex - startIndex);
+          } else if (req.updateCells?.start) {
+            const { sheetId, rowIndex, columnIndex } = req.updateCells.start;
+            const tab = byId(sheetId);
+            req.updateCells.rows?.forEach((r, i) => {
+              const row = (tab.rows[rowIndex + i] ??= []);
+              r.values.forEach((c, j) => { row[columnIndex + j] = cell(c); });
+            });
+          } else if (req.appendCells) {
+            const tab = byId(req.appendCells.sheetId);
+            tab.rows.splice(lastUsedRow(tab) + 1, 0, ...(req.appendCells.rows ?? []).map((r) => r.values.map(cell)));
           }
           // Formatting / other requests are no-ops here.
         }

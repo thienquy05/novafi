@@ -17,7 +17,7 @@ import { formatCurrency, formatCompact, formatDate, generateId, today, dateLocal
 import { transactionsToCsv } from '@/lib/csv';
 import { calcLoanRemaining } from '@/lib/calculations';
 import { peekCache, ensureResources } from '@/lib/client/store';
-import { buildSplitTx, groupSplits, isOneOffSplit, newOneOffGroupId, resolveSplit, splitRemaining, type SplitGroup } from '@/lib/splits';
+import { buildSplitTx, groupSplits, isOneOffSplit, newOneOffGroupId, planSplitGroupEdit, resolveSplit, splitRemaining, type SplitGroup } from '@/lib/splits';
 import { validateSplit, buildSplitTransactions, groupLedgerItems, type SplitLine, type SplitGroupView } from '@/lib/tx-split';
 import { motion, AnimatePresence } from 'framer-motion';
 import { EXPENSE_CATEGORIES } from '@/types';
@@ -1434,94 +1434,18 @@ export default function TransactionsPage() {
 
     setSavingEditGroup(true);
     const { date, account, category } = splitExpenseForm;
-    const groupId = originals[0]?.billId ?? newOneOffGroupId();
-    const usedOriginalIds = new Set<string>();
+    const myShareTxId = originals.find((o) => o.myShareTxId)?.myShareTxId;
     try {
-      // Reconcile YOUR personal share first (its id is stamped onto every member).
-      const newMyShare = roundCents(myShare);
-      const oldMyTxId = originals.find((o) => o.myShareTxId)?.myShareTxId ?? '';
-      const oldMyTx = oldMyTxId ? transactions.find((tx) => tx.id === oldMyTxId) : undefined;
-      let myShareTxId = '';
-      if (newMyShare > 0) {
-        if (oldMyTx) {
-          const updatedTx: Transaction = { ...oldMyTx, description, amount: newMyShare, type: 'expense', category, account, date };
-          const r = await fetch('/api/transactions', { method: 'PUT', body: JSON.stringify({ original: oldMyTx, updated: updatedTx }), headers: { 'Content-Type': 'application/json' } });
-          if (!r.ok) throw new Error();
-          myShareTxId = oldMyTx.id;
-        } else {
-          const newTx: Transaction = { id: generateId(), date, description, amount: newMyShare, type: 'expense', category, account, createdAt: new Date().toISOString() };
-          const r = await fetch('/api/transactions', { method: 'POST', body: JSON.stringify(newTx), headers: { 'Content-Type': 'application/json' } });
-          if (!r.ok) throw new Error();
-          myShareTxId = newTx.id;
-        }
-      } else if (oldMyTx) {
-        const r = await fetch('/api/transactions', { method: 'DELETE', body: JSON.stringify({ id: oldMyTx.id }), headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) throw new Error();
-      }
-
-      // Update existing members / create new ones — sequentially, since each fronted
-      // transfer mutates the same account balance server-side.
-      for (const r of resolved) {
-        const orig = originals.find((o) => o.contactId === r.contact.id && !usedOriginalIds.has(o.id));
-        const frontedTx = account
-          ? buildSplitTx('cashOut', r.amount, account, t('bills.txFronted', { name: r.contact.name, bill: description }), date)
-          : null;
-        if (orig) {
-          usedOriginalIds.add(orig.id);
-          // A member's cash-bearing fields (their share, the account, date, and the
-          // description that names the fronted transfer) drive whether we rebuild that
-          // transfer; the my-share link is metadata only.
-          const fieldsSame = roundCents(orig.amount) === r.amount && orig.account === account
-            && orig.date === date && orig.category === category && orig.billName === description
-            && orig.contactName === r.contact.name;
-          const linkSame = (orig.myShareTxId ?? '') === myShareTxId;
-          if (fieldsSame && linkSame) continue; // nothing to do
-          if (fieldsSame) {
-            // Only your my-share link changed → cheap metadata upsert, keep the
-            // existing fronted transfer untouched (no ledger/balance churn).
-            const res = await fetch('/api/splits', {
-              method: 'POST',
-              body: JSON.stringify({ ...orig, myShareTxId }),
-              headers: { 'Content-Type': 'application/json' },
-            });
-            if (!res.ok) throw new Error();
-            continue;
-          }
-          const fullyPaid = roundCents(orig.repaidAmount || 0) >= r.amount - 0.005;
-          const updated: Split = {
-            ...orig, contactName: r.contact.name, billName: description, amount: r.amount,
-            account, date, category, settled: fullyPaid,
-            settledDate: fullyPaid ? (orig.settledDate || today()) : '',
-            frontedTxId: frontedTx ? frontedTx.id : '', myShareTxId,
-          };
-          const res = await fetch('/api/splits', {
-            method: 'PUT',
-            body: JSON.stringify({ updated, newTx: frontedTx ?? undefined, removeTxId: orig.frontedTxId || undefined }),
-            headers: { 'Content-Type': 'application/json' },
-          });
-          if (!res.ok) throw new Error();
-        } else {
-          const split: Split = {
-            id: generateId(), billId: groupId, billName: description,
-            contactId: r.contact.id, contactName: r.contact.name, amount: r.amount,
-            category, account, date, settled: false, settledDate: '',
-            repaidAmount: 0, repaymentTxIds: [],
-            frontedTxId: frontedTx?.id ?? '', settleTxId: '', myShareTxId,
-          };
-          const res = await fetch('/api/splits', {
-            method: 'POST',
-            body: JSON.stringify(frontedTx ? { split, tx: frontedTx } : split),
-            headers: { 'Content-Type': 'application/json' },
-          });
-          if (!res.ok) throw new Error();
-        }
-      }
-      // Delete members dropped from the group (the DELETE cascades their cash rows).
-      for (const o of originals) {
-        if (usedOriginalIds.has(o.id)) continue;
-        const res = await fetch('/api/splits', {
-          method: 'DELETE', body: JSON.stringify({ id: o.id }), headers: { 'Content-Type': 'application/json' },
-        });
+      const requests = planSplitGroupEdit({
+        originals,
+        members: resolved.map((r) => ({ contactId: r.contact.id, name: r.contact.name, amount: r.amount })),
+        description, date, account, category, myShare,
+        myTx: myShareTxId ? transactions.find((tx) => tx.id === myShareTxId) : undefined,
+        frontedDescription: (name) => t('bills.txFronted', { name, bill: description }),
+      });
+      // Sequentially: each fronted transfer moves the same account balance server-side.
+      for (const { method, path, body } of requests) {
+        const res = await fetch(path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
         if (!res.ok) throw new Error();
       }
       await load();

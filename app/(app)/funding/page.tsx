@@ -23,11 +23,11 @@ import { useTranslation } from '@/lib/i18n/context';
 import type { Account, Funding, FundingContribution, FundingParticipant, FundingReimbursement, FundingRepayment, Transaction } from '@/types';
 import {
   myContribution, totalContribution, poolRemaining,
-  buildSpendTxs, buildRepayTx, groupFundingSpends, participantOwed, participantRepaid, totalOwed, participantOverpaid, isRefund,
-  totalRepaid, isFullySettled, shiftAutoSplit, defaultMyShare,
+  planSpendAdd, planSpendEdit, planSpendRemoval, buildRepayTx, groupFundingSpends, participantOwed, participantRepaid, totalOwed, participantOverpaid, isRefund,
+  totalRepaid, isFullySettled, defaultMyShare,
   isRealPool, buildPoolContributionTx, participantsFromContributions, contributionsTotal, poolProgress,
   repointRealPoolAccount, planVirtualPoolEdit, buildPoolActivity, referencedTxIds,
-  spendReimbursement, needsReimbursement, owedBackTotal, markReimbursed, undoReimbursement, rebuildReimbursement,
+  spendReimbursement, needsReimbursement, owedBackTotal, markReimbursed, undoReimbursement,
   type FundingSpend, type FundingActivity,
 } from '@/lib/funding';
 import { applyTransactionToBalances } from '@/lib/calculations';
@@ -372,7 +372,7 @@ export default function FundingPage() {
   function openSpend(f: Funding) {
     setSpendFor(f); setEditingSpend(null);
     setSpendAmount(''); setSpendMine(''); setSpendDesc('');
-    setSpendDate(today()); setSpendCategory('Other'); setMineTouched(false);
+    setSpendDate(today()); setSpendCategory(f.defaultCategory || 'Other'); setMineTouched(false);
     setSpendAccount(isRealPool(f) ? (f.poolAccountId ?? '') : (f.account || chargeAccounts[0]?.id || ''));
   }
   function openEditSpend(f: Funding, s: FundingSpend) {
@@ -390,48 +390,21 @@ export default function FundingPage() {
     if (!(amount > 0) || !spendAccount) return;
     const date = spendDate || today();
     const note = spendDesc.trim() || t('funding.spendDefault', { desc: spendFor.description });
-    const txs = buildSpendTxs(spendAccount, amount, mine, note, date, spendCategory);
-    const removeTxIds = editingSpend?.txIds ?? [];
-    const prevAmount = editingSpend?.amount ?? 0;
-    // An already paid-back spend stays paid back for its new amount/account.
-    const payback = editingSpend
-      ? rebuildReimbursement(spendFor, editingSpend.key, { key: txs[0]?.createdAt ?? '', chargedAccount: spendAccount, amount }, t('funding.reimburseDefault', { desc: note }))
-      : null;
-    let updated: Funding = {
-      ...spendFor,
-      spent: Math.max(0, round2(spendFor.spent - prevAmount + amount)),
-      spendTxIds: [...spendFor.spendTxIds.filter((id) => !removeTxIds.includes(id)), ...txs.map((tx) => tx.id)],
-      ...(payback ? { reimbursements: payback.reimbursements } : {}),
-    };
-    // Open tab: the group's slice of this bill lands on what each person owes — only the
-    // change vs. the spend being edited, so edits never double count.
-    if (spendFor.autoSplit) {
-      const prevMine = editingSpend?.myShare ?? 0;
-      updated = shiftAutoSplit(updated, (amount - mine) - (prevAmount - prevMine), mine - prevMine);
-    }
+    const input = { amount, mine, account: spendAccount, description: note, date, category: spendCategory };
+    const { funding: updated, addTxs, removeTxIds } = editingSpend
+      ? planSpendEdit(spendFor, editingSpend, input, transactions, t('funding.reimburseDefault', { desc: note }))
+      : planSpendAdd(spendFor, input);
     setFundings((prev) => prev.map((f) => f.id === updated.id ? updated : f));
     setSpendFor(null); setEditingSpend(null);
-    await persist(
-      updated,
-      [...txs, ...(payback?.addTxs ?? [])],
-      [...removeTxIds, ...(payback?.removeTxIds ?? [])],
-      editingSpend ? 'funding.spendUpdated' : 'funding.spendRecorded',
-    );
+    await persist(updated, addTxs, removeTxIds, editingSpend ? 'funding.spendUpdated' : 'funding.spendRecorded');
   }
 
   async function deleteSpend(f: Funding, s: FundingSpend) {
     if (!(await askConfirm(t('funding.confirmDeleteSpend'), true))) return;
     // Its payback (if any) is reversed with it, so the pool's account gets it back.
-    const payback = spendReimbursement(f, s.key);
-    let updated: Funding = {
-      ...f,
-      spent: Math.max(0, round2(f.spent - s.amount)),
-      spendTxIds: f.spendTxIds.filter((id) => !s.txIds.includes(id)),
-      reimbursements: (f.reimbursements ?? []).filter((r) => r !== payback),
-    };
-    if (f.autoSplit) updated = shiftAutoSplit(updated, -(s.amount - s.myShare), -s.myShare);
+    const { funding: updated, removeTxIds } = planSpendRemoval(f, s);
     setFundings((prev) => prev.map((x) => x.id === updated.id ? updated : x));
-    await persist(updated, [], payback && !payback.noTransfer ? [...s.txIds, payback.id] : s.txIds, 'funding.spendDeleted');
+    await persist(updated, [], removeTxIds, 'funding.spendDeleted');
   }
 
   // ── Reimburse (real pools) ─────────────────────────────────────────────────────
@@ -1361,7 +1334,8 @@ export default function FundingPage() {
               <div>
                 <p className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">{t('funding.spendCategory')}</p>
                 <div className="flex flex-wrap gap-2">
-                  {POOL_SPEND_CATEGORIES.map((c) => (
+                  {/* A category set elsewhere (the tab's default, or by Nova) gets its own pill, so saving never loses it. */}
+                  {[...POOL_SPEND_CATEGORIES, ...[...new Set([spendFor.defaultCategory, editingSpend?.category])].filter((c): c is string => !!c && !POOL_SPEND_CATEGORIES.some((x) => x.value === c)).map((c) => ({ value: c, label: c }))].map((c) => (
                     <button
                       key={c.value}
                       type="button"

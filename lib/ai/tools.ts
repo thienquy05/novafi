@@ -8,18 +8,20 @@ import {
   calcSavingsRate,
   normalizeMerchant,
 } from '@/lib/calculations';
-import { groupFundingSpends, isRealPool, needsReimbursement, owedBackTotal, participantOverpaid, participantOwed, participantRepaid, spendReimbursement } from '@/lib/funding';
+import { groupFundingSpends, hasCustomShares, isRealPool, needsReimbursement, owedBackTotal, participantOverpaid, participantOwed, participantRepaid, spendOtherShares, spendReimbursement } from '@/lib/funding';
 import type { FundingSpend } from '@/lib/funding';
 import { isOneOffSplit, splitRemaining } from '@/lib/splits';
+import { OWNED_CATEGORIES, buildLinks, type RowLink } from '@/lib/ai/links';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
-import type { Contact, Funding, Loan, Split, TrackedSubscription } from '@/types';
+import type { Contact, Funding, Loan, Split, TrackedSubscription, Transaction } from '@/types';
 
 // On-demand, read-only tools for the Nova chat. The always-sent snapshot stays
 // small (lib/ai/context.ts); Nova calls these only when a question needs more
 // history. Aggregates come from the same calculators the pages use — whole
 // dollars, months as parallel arrays (fewer tokens than rows). By the user's
 // choice two tools go deeper: find_transactions lists single transactions
-// (description, date, amount) but only for the last 2 months, and people_owed
+// (description, date, amount) — the last 2 months, or older ones only when the
+// question gives a date range or a group tab — and people_owed
 // names the people in loans/splits/group tabs. Record ids are included only so
 // Nova's write actions (lib/ai/actions.ts) can point at one; never account
 // numbers (long digit runs in descriptions are masked).
@@ -28,6 +30,8 @@ export type ToolEnv = {
   data: DashboardData; fundings: Funding[]; loans: Loan[]; splits: Split[]; contacts: Contact[]; now: Date;
   /** Tracked subscriptions (absent in older callers = none). */
   subscriptions?: TrackedSubscription[];
+  /** Nova's saved actions, newest last (loaded only when recent_actions or undo_action is called). */
+  history?: { id: string; at: string; title: string; undone: boolean }[];
   /** Side reads that failed (shown as a warning instead of silently reporting $0 owed). */
   unavailable?: string[];
 };
@@ -55,7 +59,8 @@ export function nameMatches(name: string, query: string): boolean {
   return q.length > 0 && q.every((w) => words.some((n) => n.startsWith(w)));
 }
 
-const DETAIL_MONTHS = 2; // single transactions are only ever listed for this window
+const DETAIL_MONTHS = 2; // single transactions are only listed for this window unless a date range or a tab is given
+const PAGE_SIZE = 40;
 /** Free text sent to Claude: runs of 4+ digits (even "1234-5678", "12 34 56") become "…" so no card/account number leaks. */
 export const maskDigits = (s: string) => s.replace(/\d(?:[ -]?\d){3,}/g, '…').slice(0, 60);
 
@@ -104,19 +109,24 @@ export const ADVISOR_TOOLS = [
   },
   {
     name: 'find_transactions',
-    description: `Spending or income matching a merchant/description text and/or category: totals per month, the grand total, and the matching single transactions (date, description, amount, category, account) from the last ${DETAIL_MONTHS} months. With no filter it lists the latest transactions. Use for "how much did I pay for Spotify", "what did I buy at Costco", "show my recent transactions".`,
+    description: `Spending or income matching a merchant/description text, category, date range and/or group tab: totals per month, the grand total, and the matching single transactions. Without a date range or tab, single rows cover the last ${DETAIL_MONTHS} months; with start_date/end_date or tab they can be any age. With tab, amount is the user's own part and wholeBill the full spending. Each row has its id, tab/tabId or splitId when it belongs to one, editable, and editWith = the action that changes it. When pages > 1, call again with the next page. Use for "how much did I pay for Spotify", "what did I buy at Costco", "show my recent transactions", and to get ids before a change.`,
     input_schema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Text inside the description, e.g. "spotify" (case- and accent-insensitive).' },
         category: { type: 'string', description: 'Exact category name.' },
-        months: { type: 'integer', description: `${MONTHS_DESC} Default ${DETAIL_MONTHS}, max 24 (single transactions are still only the last ${DETAIL_MONTHS}).` },
+        start_date: { type: 'string', description: 'YYYY-MM-DD, included.' },
+        end_date: { type: 'string', description: 'YYYY-MM-DD, included.' },
+        tab: { type: 'string', description: 'Only spendings of this group tab (name or id from accounts_and_tabs).' },
+        months: { type: 'integer', description: `${MONTHS_DESC} Default ${DETAIL_MONTHS}, max 24. Ignored when a date is given.` },
+        page: { type: 'integer', description: 'Default 1.' },
+        page_size: { type: 'integer', description: `Rows per page, default ${PAGE_SIZE}, max 100.` },
       },
     },
   },
   {
     name: 'accounts_and_tabs',
-    description: 'Exact names to use in actions: the user\'s accounts (name, type, balance), expense and income categories, and group tabs (name, kind, open tab or not, archived, spent, each person\'s share, paid back, still owes, to refund). Group vaults (real pools) also list their spendings with id, account paid with and status: owed_back (the pool still owes that account), reimbursed (with the date, and whether the app moved the money or it was only marked) or paid_from_pool. Call before an action when you are not sure of a name.',
+    description: 'Exact names to use in actions: the user\'s accounts (name, type, balance), expense and income categories, and group tabs (id, name, default category, kind, open tab or not, archived, spent, each person\'s share, paid back, still owes, to refund). Group vaults (real pools) also list their spendings with id, account paid with and status: owed_back (the pool still owes that account), reimbursed (with the date, and whether the app moved the money or it was only marked) or paid_from_pool. Call before an action when you are not sure of a name.',
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -126,6 +136,11 @@ export const ADVISOR_TOOLS = [
       type: 'object',
       properties: { kind: { type: 'string', enum: ['bills', 'budgets', 'goals', 'subscriptions', 'people', 'paychecks'], description: 'Omit for all of them.' } },
     },
+  },
+  {
+    name: 'recent_actions',
+    description: 'The last changes the user saved through Nova (id, time, title, undone or not), newest first. Use before undo_action when it is not clear which change the user means.',
+    input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'cash_flow_outlook',
@@ -292,42 +307,101 @@ function peopleOwed(env: ToolEnv, input: Record<string, unknown>) {
   };
 }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** What a row belongs to and which action changes it (none = not from this chat). */
+function editInfo(t: Transaction, link: RowLink | undefined): Record<string, unknown> {
+  switch (link?.kind) {
+    case undefined: return OWNED_CATEGORIES.has(t.category) ? { editable: false } : { editable: true, editWith: 'edit_transaction' };
+    case 'tab_spend': return { tab: maskDigits(link.tab.description), tabId: link.tab.id, ...(t.type === 'transfer' ? { othersShare: true } : {}), editable: true, editWith: 'edit_group_spending' };
+    case 'tab_cash': return { tab: maskDigits(link.tab.description), tabId: link.tab.id, editable: false };
+    case 'loan': return { loanId: link.loan.id, editable: false };
+    case 'split': return link.role === 'payback'
+      ? { splitId: link.split.id, editable: false }
+      : { splitId: link.split.id, ...(link.role === 'fronted' ? { othersShare: true } : {}), editable: true, editWith: 'edit_split' };
+  }
+}
+
 function findTransactions(env: ToolEnv, input: Record<string, unknown>) {
-  const months = lastMonths(env.now, clamp(input.months, 1, 24, DETAIL_MONTHS));
-  const idx = new Map(months.map((m, i) => [m, i]));
-  const detail = new Set(lastMonths(env.now, DETAIL_MONTHS));
-  const q = typeof input.query === 'string' ? fold(input.query) : '';
-  const cat = typeof input.category === 'string' ? input.category.trim().toLowerCase() : '';
-  const accountName = new Map(env.data.accounts.map((a) => [a.id, a.name]));
-  const spending = new Array<number>(months.length).fill(0);
-  const income = new Array<number>(months.length).fill(0);
-  const rows: { id: string; date: string; description: string; amount: number; type: string; category: string; account: string }[] = [];
-  let count = 0;
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const start = text(input.start_date);
+  const end = text(input.end_date);
+  for (const [k, v] of [['start_date', start], ['end_date', end]]) if (v && (!DAY.test(v) || Number.isNaN(Date.parse(v)))) return { error: `${k} must be YYYY-MM-DD` };
+  if (start && end && start > end) return { error: 'start_date is after end_date' };
+
+  let tab: Funding | undefined;
+  const tabQuery = text(input.tab);
+  if (tabQuery) {
+    if (env.unavailable?.includes('group tabs')) return { error: 'group tabs could not be read right now; try again' };
+    const exact = env.fundings.filter((f) => f.id === tabQuery || fold(f.description) === fold(tabQuery));
+    const hits = exact.length ? exact : env.fundings.filter((f) => nameMatches(f.description, tabQuery));
+    if (hits.length !== 1) return { error: hits.length ? `several group tabs match "${tabQuery.slice(0, 40)}"; use the id` : `no group tab matching "${tabQuery.slice(0, 40)}"`, tabs: (hits.length ? hits : env.fundings).slice(0, 30).map((f) => ({ id: f.id, name: maskDigits(f.description) })) };
+    tab = hits[0];
+  }
+  const ranged = !!(start || end || tab);
+  // A given date (or a tab without months) replaces the "last n months" window.
+  const window = start || end || (tab && input.months == null) ? null : lastMonths(env.now, clamp(input.months, 1, 24, DETAIL_MONTHS));
+  const inWindow = window && new Set(window);
+  const detail = ranged ? null : new Set(lastMonths(env.now, DETAIL_MONTHS));
+  const q = fold(text(input.query));
+  const cat = text(input.category).toLowerCase();
+  const links = buildLinks(env);
+  const accountName = new Map(env.data.accounts.map((a) => [a.id, maskDigits(a.name)]));
+
+  const hits: Transaction[] = [];
   for (const t of env.data.transactions) {
-    const i = idx.get(t.date.slice(0, 7));
-    if (i === undefined) continue;
+    if (inWindow ? !inWindow.has(t.date.slice(0, 7)) : (start && t.date < start) || (end && t.date > end)) continue;
     if (cat && t.category.toLowerCase() !== cat) continue;
     if (q && !fold(t.description).includes(q) && !fold(t.category).includes(q)) continue;
+    if (tab) {
+      const link = links.get(t.id);
+      if (link?.kind !== 'tab_spend' || link.tab.id !== tab.id) continue;
+      if (t.type === 'transfer' && link.spend.myShare > 0) continue; // one row per spending: the user's own part
+    } else if (t.type === 'transfer' && (q || cat)) continue; // transfers only show up in the unfiltered list
+    hits.push(t);
+  }
+  const months = window ?? [...new Set(hits.map((t) => t.date.slice(0, 7)))].sort();
+  const idx = new Map(months.map((m, i) => [m, i]));
+  const spending = new Array<number>(months.length).fill(0);
+  const income = new Array<number>(months.length).fill(0);
+  for (const t of hits) {
+    const i = idx.get(t.date.slice(0, 7))!;
     if (t.type === 'expense') spending[i] += t.amount;
     else if (t.type === 'income') income[i] += t.amount;
-    else if (q || cat) continue; // transfers only show up in the unfiltered "latest" list
-    count += 1;
-    if (detail.has(t.date.slice(0, 7))) {
-      rows.push({ id: t.id, date: t.date, description: maskDigits(t.description), amount: usd2(t.amount), type: t.type, category: t.category, account: maskDigits(accountName.get(t.account) ?? '') });
-    }
   }
-  rows.sort((a, b) => b.date.localeCompare(a.date));
+  const listed = detail ? hits.filter((t) => detail.has(t.date.slice(0, 7))) : hits;
+  const rows = [...listed].sort((a, b) => b.date.localeCompare(a.date));
+  const size = clamp(input.page_size, 1, 100, PAGE_SIZE);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const page = clamp(input.page, 1, 100_000, 1);
+  const left = Math.max(0, rows.length - page * size);
   return {
-    months,
-    spending: spending.map(usd2),
-    income: income.map(usd2),
+    ...(months.length <= 24 ? { months, spending: spending.map(usd2), income: income.map(usd2) } : {}),
     totalSpending: usd2(spending.reduce((s, x) => s + x, 0)),
     totalIncome: usd2(income.reduce((s, x) => s + x, 0)),
-    matches: count,
-    transactions: rows.slice(0, 40),
-    ...(rows.length > 40 ? { moreNotShown: rows.length - 40 } : {}),
+    matches: hits.length,
+    page,
+    pages,
+    transactions: rows.slice((page - 1) * size, page * size).map((t) => {
+      const link = links.get(t.id);
+      const spend = link?.kind === 'tab_spend' ? link : null;
+      return {
+        id: t.id, date: t.date, description: maskDigits(t.description), amount: usd2(t.amount), type: t.type, category: t.category, account: accountName.get(t.account) ?? '',
+        ...editInfo(t, link),
+        ...(spend ? { wholeBill: usd2(spend.spend.amount) } : {}),
+        ...(spend && hasCustomShares(spend.tab, spend.spend.key) ? { customShares: customShares(spend.tab, spend.spend) } : {}),
+      };
+    }),
+    ...(left ? { moreNotShown: left } : {}),
+    ...(hits.length > listed.length ? { olderNotListed: hits.length - listed.length, note: 'pass start_date/end_date to list older rows' } : {}),
+    ...(env.unavailable?.length ? { warning: `could not read ${env.unavailable.join(', ')} — a row's tab or split may be missing here` } : {}),
   };
 }
+
+const customShares = (f: Funding, s: FundingSpend) => {
+  const parts = spendOtherShares(f, s.key, usd2(s.amount - s.myShare));
+  return f.participants.filter((p) => !p.isMe).map((p, i) => ({ name: maskDigits(p.name), amount: parts[i] }));
+};
 
 const MAX_SPENDINGS = 40;
 
@@ -359,7 +433,9 @@ function accountsAndTabs(env: ToolEnv) {
     expenseCategories: [...EXPENSE_CATEGORIES, ...(s.customExpenseCategories ?? [])].filter((c) => !(s.hiddenExpenseCategories ?? []).includes(c)),
     incomeCategories: [...INCOME_CATEGORIES, ...(s.customIncomeCategories ?? [])].filter((c) => !(s.hiddenIncomeCategories ?? []).includes(c)),
     groupTabs: env.fundings.slice(0, 30).map((f) => ({
+      id: f.id,
       name: maskDigits(f.description),
+      ...(f.defaultCategory ? { defaultCategory: f.defaultCategory } : {}),
       kind: isRealPool(f) ? 'group_vault' : f.autoSplit ? 'open_tab' : 'fixed_pledge_tab',
       archived: f.closed,
       spent: usd2(f.spent),
@@ -416,6 +492,7 @@ export function runAdvisorTool(name: string, input: unknown, env: ToolEnv): stri
       case 'cash_flow_outlook': return JSON.stringify(cashFlowOutlook(env));
       case 'accounts_and_tabs': return JSON.stringify(accountsAndTabs(env));
       case 'list_records': return JSON.stringify(listRecords(env, args));
+      case 'recent_actions': return JSON.stringify(env.history ? { actions: [...env.history].reverse() } : { error: 'the action history could not be read right now' });
       default: return JSON.stringify({ error: 'unknown_tool' });
     }
   } catch {

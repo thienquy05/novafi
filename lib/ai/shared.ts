@@ -11,8 +11,9 @@ export type SmartText = {
 };
 
 /** A write Nova planned, shown as a card under its reply (see lib/ai/actions.ts). */
+/** unsaved = the save failed and is known to have changed nothing (safe to try again). */
 /** pending = waiting for the user's OK; queued = OK'd, waiting for the card before it to finish saving. */
-export type ActionStatus = 'pending' | 'queued' | 'running' | 'done' | 'failed' | 'changed' | 'cancelled' | 'replaced';
+export type ActionStatus = 'pending' | 'queued' | 'running' | 'done' | 'failed' | 'unsaved' | 'changed' | 'cancelled' | 'replaced';
 export type ActionCard = {
   /** Client-side identity of this card (two identical requests share an fp but are separate cards). */
   id: string;
