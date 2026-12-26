@@ -285,7 +285,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
             if (!toAcc || !amt) return null;
             return (
               <div className="text-sm text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-1">
-                {isDebt ? <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">Credit card payoff</p><p className="font-medium text-xs">Balance after: <span className="text-slate-900 dark:text-slate-100 font-bold">{formatCurrency(Math.max(0, toAcc.balance - amt))} owed</span></p></> : <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">Transfer preview</p><p className="font-medium text-xs">{toAcc.name} after: <span className="text-slate-900 dark:text-slate-100 font-bold">{formatCurrency(toAcc.balance + amt)}</span></p></>}
+                {isDebt ? <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">{t('transactions.previewDebt')}</p><p className="font-medium text-xs">{t('transactions.previewOwed', { amount: formatCurrency(Math.max(0, toAcc.balance - amt)) })}</p></> : <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">{t('transactions.previewTransfer')}</p><p className="font-medium text-xs">{t('transactions.previewBalance', { account: toAcc.name, amount: formatCurrency(toAcc.balance + amt) })}</p></>}
               </div>
             );
           })()}

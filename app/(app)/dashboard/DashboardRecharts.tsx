@@ -199,7 +199,7 @@ export function MonthlyBarChart({ data }: { data: MonthlyData[] }) {
     <>
     <figure className={`h-64 w-full mt-4 ${data.some((d) => d.key) ? 'cursor-pointer' : ''}`} role="img" aria-label={`${t('dashboard.cashFlow')}: ${t('common.income')} vs ${t('common.expenses')}`}>
       {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} barGap={6} onClick={(state) => openMonth(state?.activeTooltipIndex)}>
+        <ComposedChart data={data} margin={{ top: 10, right: 10, left: -4, bottom: 0 }} barGap={6} onClick={(state) => openMonth(state?.activeTooltipIndex)}>
           <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
           <XAxis
             dataKey="month"
@@ -436,7 +436,7 @@ export function NetWorthTrendChart({ data, projection, assumption }: { data: Net
         aria-label={`${t('dashboard.netWorthTrend')}: ${formatCurrency(latest)}${hasProjection ? ` · ${t('charts.projected')} ${projection![projection!.length - 1].label}: ${formatCurrency(projection![projection!.length - 1].projected)}` : ''}`}
       >
         {!ready ? <div className="w-full h-full rounded-2xl shimmer" /> : <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chartData} margin={{ top: 8, right: 10, left: -10, bottom: 0 }}>
+          <ComposedChart data={chartData} margin={{ top: 8, right: 10, left: 2, bottom: 0 }}>
             <defs>
               <linearGradient id="nwPositive" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="#10b981" stopOpacity={0.15} />

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { FitText } from '@/components/ui/FitText';
 import { StaggerReveal } from '@/components/ui/Reveal';
 import { formatCurrency, generateId, today, zonedNow } from '@/lib/utils';
@@ -349,16 +350,13 @@ export default function SubscriptionsPage() {
 
       {/* ── Spotted in Your History ── */}
       {untracked.length > 0 && (
-        <Card>
-          <div className="flex items-start gap-3 mb-4">
-            <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-500 dark:text-indigo-400 shrink-0 mt-0.5">
-              <RefreshCw className="w-4 h-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">{t('subscriptions.spottedTitle')}</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t('subscriptions.spottedDesc')}</p>
-            </div>
-          </div>
+        <ExpandableCard
+          icon={<RefreshCw className="w-5 h-5" />}
+          iconWrapClass="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-500 dark:text-indigo-400"
+          title={t('subscriptions.spottedTitle')}
+          subtitle={t('subscriptions.spottedDesc')}
+          badge={<span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300">{untracked.length}</span>}
+        >
           <div className="space-y-2">
             {untracked.map((det) => {
               const pretty = prettifyMerchant(det.merchant);
@@ -427,7 +425,7 @@ export default function SubscriptionsPage() {
               );
             })}
           </div>
-        </Card>
+        </ExpandableCard>
       )}
 
       {/* ── Cancel Candidates ── */}

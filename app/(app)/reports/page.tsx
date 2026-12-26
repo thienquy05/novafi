@@ -8,6 +8,7 @@ import { NovaTip } from '@/components/NovaTip';
 import { PullToRefresh } from '@/components/PullToRefresh';
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { FitText } from '@/components/ui/FitText';
 import { formatCurrency, zonedNow, monthShort } from '@/lib/utils';
 import { reportToCsv, reportToHtml, type ReportExportData } from '@/lib/report-export';
@@ -435,9 +436,8 @@ export default function ReportsPage() {
           </div>
 
           {/* Monthly table */}
-          <Card>
-            <CardHeader><CardTitle>{t('reports.monthlyBreakdown')}</CardTitle></CardHeader>
-            <div className="mt-4 overflow-x-auto">
+          <ExpandableCard title={t('reports.monthlyBreakdown')}>
+            <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-700/60">
@@ -471,7 +471,7 @@ export default function ReportsPage() {
                 </tbody>
               </table>
             </div>
-          </Card>
+          </ExpandableCard>
         </>
       )}
 

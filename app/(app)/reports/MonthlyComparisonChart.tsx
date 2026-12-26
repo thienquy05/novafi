@@ -34,7 +34,7 @@ export default function MonthlyComparisonChart({ data, year }: { data: MonthlyCo
     : { grid: '#e2e8f0', axis: '#64748b', cursor: '#f8fafc', tip: { background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0' } };
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} barGap={4} onClick={(state) => openMonth(state?.activeTooltipIndex)} style={year !== undefined ? { cursor: 'pointer' } : undefined}>
+      <BarChart data={data} margin={{ top: 10, right: 10, left: -4, bottom: 0 }} barGap={4} onClick={(state) => openMonth(state?.activeTooltipIndex)} style={year !== undefined ? { cursor: 'pointer' } : undefined}>
         <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
         {/* interval={0} forces all 12 month labels; Recharts otherwise auto-thins them (dropping Jan/Mar/May/Sep…). minTickGap=0 keeps them all even when tight. */}
         <XAxis dataKey="month" interval={0} minTickGap={0} tick={{ fill: c.axis, fontSize: 10, fontWeight: 600 }} axisLine={false} tickLine={false} dy={10} />

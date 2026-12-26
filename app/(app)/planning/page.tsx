@@ -1098,7 +1098,7 @@ function BucketRuleCard({ snapshot, onApply, t }: {
                     <span className="whitespace-nowrap">{formatCurrency(bar.actualAmount)} / {formatCurrency(bar.targetAmount)}</span>
                     {Math.abs(bar.deltaAmount) >= 1 && (
                       <span className={`whitespace-nowrap ${over ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        {over
+                        {bar.deltaAmount > 0
                           ? t('planning.ruleOver', { amount: formatCurrency(Math.abs(bar.deltaAmount)) })
                           : t('planning.ruleUnder', { amount: formatCurrency(Math.abs(bar.deltaAmount)) })}
                       </span>
@@ -1195,6 +1195,7 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
 }) {
   const { t, lang } = useTranslation();
   const controls = useDragControls();
+  const [showStats, setShowStats] = useState(false);
   return (
     <Reorder.Item value={budget} dragListener={false} dragControls={controls} className="list-none">
       <SwipeToDelete onDelete={() => onDelete(budget.id)}>
@@ -1260,7 +1261,18 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
           const showOnTrack = !over && !willOvershoot && pct > 0 && !prevSpent;
           if (!showVsLast && !willOvershoot && !showOnTrack && !(categoryPct > 0) && !(rollingAvg > 0)) return null;
           return (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-700/60">
+            <>
+            <button
+              type="button"
+              onClick={() => setShowStats((v) => !v)}
+              aria-expanded={showStats}
+              className="mt-1 -mb-1 py-1.5 inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              {t('planning.details')}
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showStats ? 'rotate-180' : ''}`} />
+            </button>
+            <Collapsible open={showStats}>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-2 pt-3 border-t border-slate-100 dark:border-slate-700/60">
               {showVsLast && (
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{t('charts.vsLastMo')}</p>
@@ -1294,11 +1306,13 @@ function BudgetItem({ budget, monthly, rolledOver, spent, usage, prevSpent, roll
               )}
               {rollingAvg > 0 && (
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">3mo avg</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{t('planning.avg3mo')}</p>
                   <p className={`text-xs font-bold mt-0.5 ${spent > rollingAvg * 1.1 ? 'text-rose-500 dark:text-rose-400' : spent < rollingAvg * 0.9 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}`}>{formatCurrency(rollingAvg)}</p>
                 </div>
               )}
             </div>
+            </Collapsible>
+            </>
           );
         })()}
       </Card>

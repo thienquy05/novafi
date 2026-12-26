@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
 import { TransactionsSkeleton } from '@/components/ui/Skeleton';
+import { FitText } from '@/components/ui/FitText';
 import { Collapsible } from '@/components/ui/Collapsible';
 import { buildLoanTx } from '@/lib/loans';
 import { formatCurrency, formatCompact, formatDate, generateId, today, dateLocale, matchesRange, parseTagInput, type TxRange } from '@/lib/utils';
@@ -1774,15 +1775,15 @@ export default function TransactionsPage() {
       <div className="grid grid-cols-3 gap-3">
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.income')}</p>
-          <p className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalIncome)}</p>
+          <FitText loading={loading} maxSize={18} minSize={11} className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5">{formatCompact(totalIncome)}</FitText>
         </Card>
         <Card className="p-4 sm:p-5 min-w-0">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('transactions.spending')}</p>
-          <p className="font-extrabold text-rose-600 dark:text-rose-400 mt-1.5 text-base sm:text-lg wrap-anywhere">{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalExpense)}</p>
+          <FitText loading={loading} maxSize={18} minSize={11} className="font-extrabold text-rose-600 dark:text-rose-400 mt-1.5">{formatCompact(totalExpense)}</FitText>
         </Card>
         <Card className="p-4 sm:p-5 min-w-0 border-indigo-100 dark:border-indigo-800/50">
           <p className="stat-label text-slate-500 dark:text-slate-400">{t('common.net')}</p>
-          <p className={`font-extrabold mt-1.5 text-base sm:text-lg wrap-anywhere ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{loading ? <span aria-hidden className="shimmer inline-block align-middle h-[1em] w-16 sm:w-20 rounded-lg" /> : formatCompact(totalIncome - totalExpense)}</p>
+          <FitText loading={loading} maxSize={18} minSize={11} className={`font-extrabold mt-1.5 ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCompact(totalIncome - totalExpense)}</FitText>
         </Card>
       </div>
 
@@ -2065,7 +2066,7 @@ export default function TransactionsPage() {
             if (!toAcc || !amt) return null;
             return (
               <div className="text-sm text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-1">
-                {isDebt ? <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">Credit card payoff</p><p className="font-medium text-xs">Balance after: <span className="text-slate-900 dark:text-slate-100 font-bold">{formatCurrency(Math.max(0, toAcc.balance - amt))} owed</span></p></> : <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">Transfer preview</p><p className="font-medium text-xs">{toAcc.name} after: <span className="text-slate-900 dark:text-slate-100 font-bold">{formatCurrency(toAcc.balance + amt)}</span></p></>}
+                {isDebt ? <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">{t('transactions.previewDebt')}</p><p className="font-medium text-xs">{t('transactions.previewOwed', { amount: formatCurrency(Math.max(0, toAcc.balance - amt)) })}</p></> : <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">{t('transactions.previewTransfer')}</p><p className="font-medium text-xs">{t('transactions.previewBalance', { account: toAcc.name, amount: formatCurrency(toAcc.balance + amt) })}</p></>}
               </div>
             );
           })()}
@@ -2736,8 +2737,8 @@ function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, onSplit }: S
   const { t, lang } = useTranslation();
   return (
     <SwipeToDelete onDelete={() => onDelete(tx.id)} disabled={managed}>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700/60 rounded-3xl select-none">
-        <div className="flex items-center gap-3.5 flex-1 min-w-[min(100%,11rem)]">
+      <div className="flex items-center gap-3 px-4 py-3 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700/60 rounded-3xl select-none">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
           <CategoryIconBadge category={tx.category} type={tx.type} className="w-11 h-11 rounded-2xl shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-slate-900 dark:text-slate-100 wrap-anywhere">{tx.description || tx.category}</p>
@@ -2755,10 +2756,11 @@ function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, onSplit }: S
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+        <div className="flex flex-col sm:flex-row items-end sm:items-center gap-x-1.5 shrink-0">
           <span className={`text-sm font-extrabold whitespace-nowrap ${tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : tx.type === 'transfer' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-900 dark:text-slate-100'}`}>
             {tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '-'}{formatCurrency(tx.amount)}
           </span>
+          <div className="flex items-center -mr-2 -mb-1.5 sm:m-0">
           {onSplit && (
             <Button variant="ghost" size="icon" aria-label={t('transactions.splitIntoCategories')} title={t('transactions.splitIntoCategories')} className="text-slate-400 dark:text-slate-500 h-9 w-9 rounded-xl hover:text-indigo-600 dark:hover:text-indigo-400" onClick={(e) => { e.stopPropagation(); onSplit(tx); }}>
               <SplitIcon className="w-3.5 h-3.5" />
@@ -2767,6 +2769,7 @@ function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, onSplit }: S
           <Button variant="ghost" size="icon" aria-label={t('common.edit')} className="text-slate-400 dark:text-slate-500 h-9 w-9 rounded-xl" onClick={(e) => { e.stopPropagation(); onEdit(tx); }}>
             <Pencil className="w-3.5 h-3.5" />
           </Button>
+          </div>
         </div>
       </div>
     </SwipeToDelete>
@@ -2790,8 +2793,8 @@ function SplitGroupRow({ group, accountName, expanded, onToggle, onEdit, onDelet
   return (
     <SwipeToDelete onDelete={onDelete}>
       <div className="bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700/60 rounded-3xl select-none overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
-          <button type="button" onClick={onToggle} className="flex items-center gap-3.5 flex-1 min-w-[min(100%,11rem)] text-left tap-highlight-none">
+        <div className="flex items-center gap-3 px-4 py-3">
+          <button type="button" onClick={onToggle} className="flex items-center gap-3 flex-1 min-w-0 text-left tap-highlight-none">
             <span className="grid place-items-center w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-800/50 text-indigo-600 dark:text-indigo-400 shrink-0">
               <SplitIcon className="w-5 h-5" />
             </span>
@@ -2805,7 +2808,7 @@ function SplitGroupRow({ group, accountName, expanded, onToggle, onEdit, onDelet
               </div>
             </div>
           </button>
-          <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <div className="flex flex-col sm:flex-row items-end sm:items-center gap-x-1.5 shrink-0">
             <span className="text-sm font-extrabold whitespace-nowrap text-slate-900 dark:text-slate-100">-{formatCurrency(group.total)}</span>
             <Button variant="ghost" size="icon" aria-label={t('common.edit')} className="text-slate-400 dark:text-slate-500 h-9 w-9 rounded-xl" onClick={(e) => { e.stopPropagation(); onEdit(); }}>
               <Pencil className="w-3.5 h-3.5" />

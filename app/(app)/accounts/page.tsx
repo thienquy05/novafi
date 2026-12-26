@@ -327,18 +327,18 @@ export default function AccountsPage() {
       />
 
       {/* Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card className="border-indigo-100 dark:border-indigo-800/50 hover:border-indigo-200 dark:hover:border-indigo-800/50">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+        <Card className="col-span-2 sm:col-span-1 border-indigo-100 dark:border-indigo-800/50 hover:border-indigo-200 dark:hover:border-indigo-800/50">
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.netWorth')}</p>
-          <FitText loading={loading} maxSize={28} minSize={13} className={`font-extrabold mt-2 ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(netWorth)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={11} className={`font-extrabold mt-2 ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(netWorth)}</FitText>
         </Card>
         <Card>
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.totalAssets')}</p>
-          <FitText loading={loading} maxSize={28} minSize={13} className="font-extrabold mt-2 text-slate-900 dark:text-slate-100">{formatCurrency(totalAssets)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={11} className="font-extrabold mt-2 text-slate-900 dark:text-slate-100">{formatCurrency(totalAssets)}</FitText>
         </Card>
         <Card>
           <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t('accounts.totalDebt')}</p>
-          <FitText loading={loading} maxSize={28} minSize={13} className="font-extrabold mt-2 text-rose-600 dark:text-rose-400">{formatCurrency(totalDebt)}</FitText>
+          <FitText loading={loading} maxSize={28} minSize={11} className="font-extrabold mt-2 text-rose-600 dark:text-rose-400">{formatCurrency(totalDebt)}</FitText>
         </Card>
       </div>
 
@@ -423,7 +423,7 @@ export default function AccountsPage() {
                             })()}
                           </div>
                         </div>
-                        <div className="flex items-center justify-between sm:justify-end gap-6 sm:gap-8 w-full sm:w-auto pl-16 sm:pl-0">
+                        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-2 sm:gap-8 w-full sm:w-auto pl-16 sm:pl-0">
                           <div className="text-left sm:text-right">
                             {type === 'credit' || type === 'loan' ? (
                               account.balance < 0 ? (
@@ -437,7 +437,7 @@ export default function AccountsPage() {
                               <p className="text-base font-extrabold text-slate-900 dark:text-slate-100 whitespace-nowrap">{formatCurrency(account.balance)}</p>
                             )}
                           </div>
-                          <div className="flex gap-2">
+                          <div className="flex sm:gap-2 -mr-2 sm:mr-0 ml-auto sm:ml-0">
                             {type === 'loan' && account.balance > 0 && account.paymentAccountId && (account.monthlyPayment ?? 0) > 0 && (
                               <Button variant="ghost" size="icon" aria-label={t('accounts.makePayment')} title={t('accounts.makePayment')} className="text-slate-400 dark:text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 h-10 w-10 rounded-xl" onClick={() => makeLoanPayment(account)}><Banknote className="w-4 h-4" /></Button>
                             )}
