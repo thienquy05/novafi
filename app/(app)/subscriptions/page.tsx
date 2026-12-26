@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
 import { ExpandableCard } from '@/components/ui/ExpandableCard';
+import { FormFill, orBlank } from '@/components/FormFill';
+import { PastHint } from '@/components/PastHint';
 import { FitText } from '@/components/ui/FitText';
 import { StaggerReveal } from '@/components/ui/Reveal';
 import { formatCurrency, generateId, today, zonedNow } from '@/lib/utils';
@@ -111,6 +113,10 @@ export default function SubscriptionsPage() {
   const [open, setOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<TrackedSubscription | null>(null);
   const [form, setForm] = useState<Omit<TrackedSubscription, 'id'>>(EMPTY_FORM);
+  // A new one opened from a detected charge already has its details.
+  const [prefilled, setPrefilled] = useState(false);
+  // Chosen by the user, not the form's defaults: "Your usual" leaves these alone.
+  const [picked, setPicked] = useState<readonly string[]>([]);
   // Account-synced dismissals (settings): detected merchants marked "Not a
   // subscription", and tracked subs whose "unused?" reminder was hidden.
   const [dismissedSubs, setDismissedSubs] = useState<string[]>(() => peekCache(['settings'])?.settings.dismissedSubscriptions ?? []);
@@ -194,6 +200,8 @@ export default function SubscriptionsPage() {
   // ── CRUD ──
   function openAdd(prefill?: Partial<Omit<TrackedSubscription, 'id'>>) {
     setEditTarget(null);
+    setPrefilled(!!prefill);
+    setPicked([]);
     setForm({ ...EMPTY_FORM, account: accounts[0]?.id ?? '', ...prefill });
     setOpen(true);
   }
@@ -546,6 +554,14 @@ export default function SubscriptionsPage() {
         onClose={() => setOpen(false)}
         title={editTarget ? t('subscriptions.editTitle') : t('subscriptions.addTitle')}
       >
+        <FormFill
+          kind="subscription" editing={!!editTarget || prefilled} accounts={accounts}
+          values={{ merchant: form.merchant, amount: form.amount ? String(form.amount) : '', frequency: form.frequency, startDate: form.startDate, category: form.category, account: form.account, notes: form.notes, isActive: form.isActive ? 'yes' : 'no' }}
+          onFill={({ amount, isActive, ...patch }) => {
+            setForm((f) => ({ ...f, ...patch, ...(amount !== undefined ? { amount: Number(amount) } : {}), ...(isActive ? { isActive: isActive === 'yes' } : {}) }));
+            setPicked((p) => [...p, ...Object.keys(patch).filter((k) => patch[k])]);
+          }}
+        />
         <div className="space-y-4">
           <Input
             label={t('subscriptions.merchant')}
@@ -553,6 +569,13 @@ export default function SubscriptionsPage() {
             value={form.merchant}
             onChange={(e) => setForm((f) => ({ ...f, merchant: e.target.value }))}
           />
+          {!editTarget && !prefilled && (
+            <PastHint
+              description={form.merchant} type="expense" transactions={transactions} categories={expenseCategories} accounts={accounts}
+              free={[...(picked.includes('category') && form.category ? [] : ['category' as const]), ...(picked.includes('account') && form.account ? [] : ['account' as const]), ...(form.amount ? [] : ['amount' as const])]}
+              onUse={({ amount, ...u }) => { setForm((f) => ({ ...f, ...u, ...(amount ? { amount: Number(amount) } : {}) })); setPicked((p) => [...p, ...Object.keys(u)]); }}
+            />
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Input
               label={t('subscriptions.amount')}
@@ -579,8 +602,8 @@ export default function SubscriptionsPage() {
             <Select
               label={t('subscriptions.category')}
               value={form.category}
-              options={expenseCategories.map((c) => ({ value: c, label: c }))}
-              onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+              options={orBlank(form.category, expenseCategories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))}
+              onChange={(e) => { setForm((f) => ({ ...f, category: e.target.value })); setPicked((p) => [...p, 'category']); }}
             />
           </div>
           {accounts.length > 0 && (
@@ -588,7 +611,7 @@ export default function SubscriptionsPage() {
               label={t('subscriptions.account')}
               value={form.account}
               options={[{ value: '', label: `— ${t('subscriptions.noAccount')} —` }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]}
-              onChange={(e) => setForm((f) => ({ ...f, account: e.target.value }))}
+              onChange={(e) => { setForm((f) => ({ ...f, account: e.target.value })); setPicked((p) => [...p, 'account']); }}
             />
           )}
           <Input
@@ -611,7 +634,7 @@ export default function SubscriptionsPage() {
             </button>
           </div>
           <div className="flex gap-2 pt-1">
-            <Button onClick={handleSave} disabled={saving || !form.merchant.trim() || form.amount <= 0} className="flex-1">
+            <Button onClick={handleSave} disabled={saving || !form.merchant.trim() || !form.category || form.amount <= 0} className="flex-1">
               {saving ? t('common.saving') : t('subscriptions.saveBtn')}
             </Button>
             <Button variant="secondary" onClick={() => setOpen(false)} className="flex-1">

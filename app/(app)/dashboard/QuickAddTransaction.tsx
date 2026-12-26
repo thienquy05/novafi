@@ -5,7 +5,9 @@ import { Plus, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { CompactInput, CompactSelect, Segmented } from '@/components/ui/CompactField';
 import { Modal } from '@/components/ui/Modal';
+import { PastHint } from '@/components/PastHint';
 import { SmartFill, askText } from '@/components/SmartFill';
+import { ensureResources } from '@/lib/client/store';
 import { clearFill, mergeFill, type FillAsk, type FillForm } from '@/lib/smartFill';
 import { generateId, today, formatCurrency, parseTagInput } from '@/lib/utils';
 import { evaluatePaymentSafety, isOverdraftAssessable } from '@/lib/calculations';
@@ -44,6 +46,14 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
   const [accounts, setAccounts] = useState<Account[]>(accountsProp ?? []);
   const [bills, setBills] = useState<Bill[]>(billsProp ?? []);
   const { expenseCategories, incomeCategories } = useCategories();
+  // Past entries, for "Your usual". Loaded when the form opens; without them the form works the same.
+  const [past, setPast] = useState<Transaction[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let gone = false;
+    ensureResources(['transactions']).then(({ transactions }) => { if (!gone) setPast(transactions); }).catch(() => {});
+    return () => { gone = true; };
+  }, [open]);
 
   // Keep in sync when a parent supplies accounts (e.g. dashboard server data).
   useEffect(() => { if (accountsProp) setAccounts(accountsProp); }, [accountsProp]);
@@ -248,6 +258,15 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
               className="col-span-2" label={t('common.description')} filled={filled.has('description')} placeholder={t('transactions.phDescription')}
               value={form.description} onChange={(e) => edit('description', e.target.value)}
             />
+            {form.type !== 'transfer' && (
+              <div className="col-span-2 empty:hidden">
+                <PastHint
+                  description={form.description} type={form.type} transactions={past} categories={categories} accounts={accounts}
+                  free={(['category', 'account', 'amount'] as const).filter((k) => !form[k])}
+                  onUse={(use) => setForm((f) => ({ ...f, ...use }))}
+                />
+              </div>
+            )}
             {form.type !== 'transfer' && (
               <CompactSelect
                 label={t('common.category')} error={missingText('category')} filled={filled.has('category')} value={form.category}

@@ -23,3 +23,29 @@ export function pastCategoryFor(description: string, type: 'expense' | 'income',
   }
   return null;
 }
+
+export type PastChoice = { category: string; account: string; amount: string };
+
+/** The one value on more than half of the rows, and on at least two of them. '' when there is no such habit. */
+function usual(values: string[]): string {
+  const counts = new Map<string, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  for (const [v, n] of counts) if (v && n >= 2 && n * 2 > values.length) return v;
+  return '';
+}
+
+/** What the user normally picks for this exact description: category, account and amount, each '' unless it is a clear habit. */
+export function pastChoiceFor(description: string, type: 'expense' | 'income', transactions: Transaction[], categories: string[], accountIds: string[]): PastChoice {
+  const key = fold(description);
+  if (!key) return { category: '', account: '', amount: '' };
+  const rows = transactions
+    .filter((x) => x.type === type && !OWNED_CATEGORIES.has(x.category) && fold(x.description) === key)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, LOOK_BACK);
+  const account = usual(rows.map((r) => r.account));
+  return {
+    category: pastCategoryFor(description, type, transactions, categories) ?? '',
+    account: accountIds.includes(account) ? account : '',
+    amount: usual(rows.map((r) => (r.amount > 0 ? String(r.amount) : ''))),
+  };
+}

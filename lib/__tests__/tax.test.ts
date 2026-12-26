@@ -33,6 +33,7 @@ const BASE_SETTINGS: TaxSettings = {
   timeZone: 'America/New_York',
   dismissedSubscriptions: [],
   dismissedCancelReminders: [],
+  dismissedSuggestions: [],
   dashboardLayout: [],
   mutedNotifications: [],
   budgetAlertPct: 100,

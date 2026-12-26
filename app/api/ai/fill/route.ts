@@ -3,7 +3,9 @@ import { withSession } from '@/lib/apiRoute';
 import { askJson, getClaude, rateLimited } from '@/lib/ai/claude';
 import { cleanDraft, fillParams, readAnswer, resolveDraft, resolveReading } from '@/lib/ai/fill';
 import { billParams, readBill } from '@/lib/ai/fillBill';
+import { formParams, hideNumbers, parseForm, readForm } from '@/lib/ai/fillForm';
 import { loadAdvisorInputs } from '@/lib/ai/load';
+import { FORMS, type FormFillResponse } from '@/lib/formFill';
 import { MAX_FILL_ITEMS, MAX_FILL_TEXT, MAX_PHOTO_CHARS, PHOTO_TYPES, type BillFillResponse, type FillDraft, type FillResponse } from '@/lib/smartFill';
 
 // Smart Fill: reads a sentence and/or a photo into a filled form or confirm cards.
@@ -12,6 +14,8 @@ import { MAX_FILL_ITEMS, MAX_FILL_TEXT, MAX_PHOTO_CHARS, PHOTO_TYPES, type BillF
 //                                        changed after another card was saved). No AI call.
 //   { text?, photo?, tab: id }         → reads ONE bill for that open group tab's spending
 //                                        form instead (items, people, tax, tip).
+//   { text?, photo?, form }            → reads into ONE page form (loan, bill, budget…), or into
+//                                        changes to the record it holds.
 //   { …, auto: true }                  → one clear everyday entry may come back marked `auto`:
 //                                        the browser saves it at once and offers Undo.
 // Saves nothing itself: cards go one by one through /api/advisor/execute. The text and
@@ -32,7 +36,7 @@ function parsePhoto(v: unknown): Photo | null {
 }
 
 export const POST = withSession(async (ctx) => {
-  const body = (await ctx.req.json().catch(() => null)) as { text?: unknown; photo?: unknown; drafts?: unknown; tab?: unknown; auto?: unknown } | null;
+  const body = (await ctx.req.json().catch(() => null)) as { text?: unknown; photo?: unknown; drafts?: unknown; tab?: unknown; form?: unknown; auto?: unknown } | null;
   if (!body || typeof body !== 'object') return fail('bad_request', 400);
   const again = body.drafts !== undefined;
 
@@ -47,6 +51,9 @@ export const POST = withSession(async (ctx) => {
     if (body.photo != null && !(photo = parsePhoto(body.photo))) return fail('bad_photo', 400);
     if ((!text && !photo) || text.length > MAX_FILL_TEXT) return fail('bad_request', 400);
   }
+
+  const form = body.form === undefined ? null : parseForm(body.form);
+  if (body.form !== undefined && (!form || (photo && FORMS[form.kind].noPhoto))) return fail('bad_request', 400);
 
   const client = again ? null : getClaude();
   if (!again && !client) return fail('not_configured', 503);
@@ -68,6 +75,17 @@ export const POST = withSession(async (ctx) => {
     try {
       const answer = await askJson(client, billParams(env, tab, text, photo), { timeout: 40_000, maxRetries: 0 });
       return NextResponse.json(readBill(answer, text, !!photo, tab, env) satisfies BillFillResponse);
+    } catch (err) {
+      console.error('[smart fill]', err instanceof Error ? err.name : 'error', (err as { status?: unknown } | null)?.status ?? '');
+      return fail('ai_failed', 502);
+    }
+  }
+
+  if (form) {
+    const { note, last4 } = hideNumbers(form.kind, text);
+    try {
+      const answer = await askJson(client, formParams(form, env, note, photo), { timeout: 40_000, maxRetries: 0 });
+      return NextResponse.json(readForm(answer, note, !!photo, form, env, last4) satisfies FormFillResponse);
     } catch (err) {
       console.error('[smart fill]', err instanceof Error ? err.name : 'error', (err as { status?: unknown } | null)?.status ?? '');
       return fail('ai_failed', 502);

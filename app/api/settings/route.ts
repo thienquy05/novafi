@@ -21,7 +21,7 @@ export const PUT = withSession(async ({ accessToken, spreadsheetId, req }) => {
   return NextResponse.json({ ok: true });
 });
 
-const LIST_KEYS: readonly SettingsListKey[] = ['dismissedSubscriptions', 'dismissedCancelReminders', 'dashboardLayout'];
+const LIST_KEYS: readonly SettingsListKey[] = ['dismissedSubscriptions', 'dismissedCancelReminders', 'dismissedSuggestions', 'dashboardLayout'];
 const MAX_LIST = 500;
 
 // PATCH { list, add?: string[], remove?: string[], set?: string[] } — change one of
