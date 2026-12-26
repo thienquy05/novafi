@@ -15,6 +15,10 @@ import { HelpHint } from '@/components/ui/HelpHint';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { FormFill, orBlank } from '@/components/FormFill';
+import { Suggestions } from '@/components/Suggestions';
+import { useSuggestionDismissals } from '@/hooks/useSuggestionDismissals';
+import { MAX_SUGGESTIONS, findTightBudgets } from '@/lib/suggestions';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
 import { PlanningSkeleton } from '@/components/ui/Skeleton';
 import { formatCurrency, formatDate, generateId, zonedNow, dateLocale, today as localToday } from '@/lib/utils';
@@ -80,6 +84,8 @@ export default function PlanningPage() {
   const [editGoal, setEditGoal] = useState<Goal | null>(null);
 
   const [budgetForm, setBudgetForm] = useState(EMPTY_BUDGET_FORM);
+  // Opened for one category ("Set limit"), so the category is already the user's choice.
+  const [budgetPicked, setBudgetPicked] = useState(false);
   const [goalForm, setGoalForm] = useState(EMPTY_GOAL_FORM);
   const [loading, setLoading] = useState(() => peekCache(['budgets', 'goals', 'transactions', 'accounts', 'settings', 'paychecks']) === null);
   const [saving, setSaving] = useState(false);
@@ -243,6 +249,7 @@ export default function PlanningPage() {
   function openAddBudget() {
     setEditBudget(null);
     setBudgetForm(EMPTY_BUDGET_FORM);
+    setBudgetPicked(false);
     setBudgetModalOpen(true);
   }
 
@@ -474,6 +481,15 @@ export default function PlanningPage() {
     [predictionReady, budgets, transactions],
   );
 
+  // Budgets that keep being too small. One shown (or dismissed) here isn't offered again by the card below.
+  const { dismissed, dismiss } = useSuggestionDismissals();
+  const tightBudgets = useMemo(() => findTightBudgets(budgets, transactions, zonedNow()), [budgets, transactions]);
+  const handled = new Set([
+    ...tightBudgets.filter((x) => dismissed?.includes(x.key)),
+    ...(dismissed ? tightBudgets.filter((x) => !dismissed.includes(x.key)).slice(0, MAX_SUGGESTIONS) : []),
+  ].map((x) => x.budget.id));
+  const otherReallocations = reallocations.filter((r) => r.direction !== 'increase' || !handled.has(r.budgetId));
+
   // Reset a chronically over/under budget to match real spending, in its own period.
   async function applyReallocation(r: BudgetReallocation) {
     const existing = budgets.find((b) => b.id === r.budgetId);
@@ -506,6 +522,13 @@ export default function PlanningPage() {
         subtitle={t('planning.subtitle', { daysLeft: todayDaysLeft })}
       />
       <NovaTip page="planning" />
+      <Suggestions
+        dismissed={dismissed} onDismiss={dismiss}
+        items={tightBudgets.map(({ key, budget, monthsOver, amount }) => ({
+          key, action: t('suggest.budgetAction'), text: t('suggest.budget', { category: budget.category, n: monthsOver, from: formatCurrency(budget.amount), to: formatCurrency(amount) }),
+          onOpen: () => { openEditBudgetFn(budget); setBudgetForm({ category: budget.category, amount: String(amount), period: budget.period }); },
+        }))}
+      />
 
       {/* Summary */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -644,14 +667,14 @@ export default function PlanningPage() {
               <UnbudgetedSpendingSection
                 categories={unbudgetedWithSpending}
                 spentFor={spentForCategory}
-                onSetLimit={(c) => { setBudgetForm((f) => ({ ...f, category: c })); setBudgetModalOpen(true); }}
+                onSetLimit={(c) => { setBudgetForm((f) => ({ ...f, category: c })); setBudgetPicked(true); setBudgetModalOpen(true); }}
               />
             )}
           </div>
 
           {/* ── BUDGET REALITY CHECK (dynamic reallocation) ──────────────── */}
-          {reallocations.length > 0 && (
-            <BudgetRealityCard suggestions={reallocations} onApply={applyReallocation} />
+          {otherReallocations.length > 0 && (
+            <BudgetRealityCard suggestions={otherReallocations} onApply={applyReallocation} />
           )}
 
           {/* ── GOALS ────────────────────────────────────────────────────── */}
@@ -803,11 +826,15 @@ export default function PlanningPage() {
         onClose={() => { setBudgetModalOpen(false); setBudgetForm(EMPTY_BUDGET_FORM); setEditBudget(null); }}
         title={editBudget ? t('planning.editBudget') : t('planning.setBudget')}
       >
+        <FormFill
+          kind="budget" editing={!!editBudget || budgetPicked} locked={editBudget ? ['category'] : undefined} values={budgetForm}
+          onFill={(patch) => setBudgetForm((f) => ({ ...f, ...patch }) as typeof f)}
+        />
         <div className="space-y-5 pb-4">
           <Select
             label={t('common.category')}
             value={budgetForm.category}
-            options={expenseCategories.map((c) => ({ value: c, label: c }))}
+            options={orBlank(budgetForm.category, expenseCategories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))}
             onChange={(e) => setBudgetForm((f) => ({ ...f, category: e.target.value }))}
             disabled={!!editBudget}
           />
@@ -837,7 +864,7 @@ export default function PlanningPage() {
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
           <div className="flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={() => { setBudgetModalOpen(false); setBudgetForm(EMPTY_BUDGET_FORM); setEditBudget(null); }}>{t('common.cancel')}</Button>
-            <Button className="flex-1 shadow-sm" onClick={saveBudget} disabled={saving || !budgetForm.amount}>
+            <Button className="flex-1 shadow-sm" onClick={saveBudget} disabled={saving || !budgetForm.amount || !budgetForm.category}>
               {saving ? t('common.saving') : t('common.save')}
             </Button>
           </div>
@@ -894,6 +921,11 @@ export default function PlanningPage() {
         onClose={() => { setGoalModalOpen(false); setGoalForm(EMPTY_GOAL_FORM); setEditGoal(null); }}
         title={editGoal ? t('planning.editGoal') : t('planning.addGoal')}
       >
+        <FormFill
+          kind="goal" editing={!!editGoal} accounts={accounts}
+          values={{ name: goalForm.name, targetAmount: goalForm.targetAmount, currentAmount: goalForm.currentAmount, deadline: goalForm.deadline, linkedAccountId: goalForm.linkedAccountId }}
+          onFill={(patch) => setGoalForm((f) => ({ ...f, ...patch }))}
+        />
         <div className="space-y-5 pb-4">
           <div>
             <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{t('common.icon')}</p>

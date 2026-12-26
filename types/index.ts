@@ -30,6 +30,7 @@ export interface TaxSettings {
   timeZone: string; // IANA time zone (e.g. 'America/New_York') — anchors every "today"/"now" across the app so server and client agree
   // ── Subscriptions (synced across devices) ─────────────────────────────────
   dismissedSubscriptions: string[];   // merchant keys the user marked "Not a subscription"
+  dismissedSuggestions: string[];    // keys of one-tap suggestions the user dismissed (lib/suggestions.ts)
   dismissedCancelReminders: string[]; // tracked-subscription ids whose "unused?" reminder was dismissed
   // ── Home layout (synced) ────────────────────────────────────────────────────
   dashboardLayout: string[]; // ordered card ids, '-' prefix = hidden (lib/dashboardLayout.ts); [] = default
@@ -40,7 +41,7 @@ export interface TaxSettings {
 }
 
 /** App-managed settings lists that PATCH /api/settings can change. */
-export type SettingsListKey = 'dismissedSubscriptions' | 'dismissedCancelReminders' | 'dashboardLayout';
+export type SettingsListKey = 'dismissedSubscriptions' | 'dismissedCancelReminders' | 'dismissedSuggestions' | 'dashboardLayout';
 
 export interface TaxResult {
   grossPaycheck: number;

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { FormFill, orBlank } from '@/components/FormFill';
 import { StaggerReveal } from '@/components/ui/Reveal';
 import { formatCurrency, formatDate, generateId, today, zonedNow } from '@/lib/utils';
 import { useToast } from '@/lib/toast';
@@ -317,6 +318,7 @@ export default function PaychecksPage() {
 
       {/* Add Paycheck Modal */}
       <Modal open={open} onClose={() => { setOpen(false); setForm(EMPTY_FORM); setPreview(null); }} title={t('paychecks.logPaycheck')}>
+        <FormFill kind="paycheck" editing={false} accounts={accounts} values={form} onFill={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         <div className="space-y-5 pb-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
@@ -351,7 +353,7 @@ export default function PaychecksPage() {
             <Select
               label={t('paychecks.depositAccount')}
               value={form.checkingAccountId}
-              options={checkingAccounts.map((a) => ({ value: a.id, label: a.name }))}
+              options={orBlank(form.checkingAccountId, checkingAccounts.map((a) => ({ value: a.id, label: a.name })), t('common.selectPlaceholder'))}
               onChange={(e) => setForm((f) => ({ ...f, checkingAccountId: e.target.value }))}
             />
           )}
@@ -433,7 +435,7 @@ export default function PaychecksPage() {
             <Button variant="secondary" className="flex-1" onClick={() => { setOpen(false); setForm(EMPTY_FORM); setPreview(null); }}>
               {t('common.cancel')}
             </Button>
-            <Button className="flex-1 shadow-sm" onClick={handleSave} disabled={!preview || saving}>
+            <Button className="flex-1 shadow-sm" onClick={handleSave} disabled={!preview || saving || (checkingAccounts.length > 0 && !form.checkingAccountId)}>
               {saving ? t('common.saving') : t('paychecks.savePaycheck')}
             </Button>
           </div>
