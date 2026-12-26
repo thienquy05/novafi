@@ -12,8 +12,9 @@ export type SmartText = {
 
 /** A write Nova planned, shown as a card under its reply (see lib/ai/actions.ts). */
 /** unsaved = the save failed and is known to have changed nothing (safe to try again). */
-/** pending = waiting for the user's OK; queued = OK'd, waiting for the card before it to finish saving. */
-export type ActionStatus = 'pending' | 'queued' | 'running' | 'done' | 'failed' | 'unsaved' | 'changed' | 'cancelled' | 'replaced';
+/** pending = waiting for the user's OK; undone = saved, then taken back; queued = OK'd, waiting for the card before it to finish saving. */
+export type ActionStatus = 'pending' | 'queued' | 'running' | 'done' | 'failed' | 'unsaved' | 'changed' | 'cancelled' | 'replaced' | 'undone';
+export type UndoRef = { id: string; at: string };
 export type ActionCard = {
   /** Client-side identity of this card (two identical requests share an fp but are separate cards). */
   id: string;
@@ -22,7 +23,9 @@ export type ActionCard = {
   input: unknown;
   title: string;
   lines: string[];
-  /** false only when the user already said yes in words to this exact plan. */
+  /** Once saved: what POST /api/undo needs to take it back. */
+  undo?: UndoRef;
+  /** false when the user already said yes in words to this exact plan, or it is one clear everyday entry. */
   needsConfirm: boolean;
   status: ActionStatus;
 };

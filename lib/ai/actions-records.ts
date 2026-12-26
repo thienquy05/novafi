@@ -7,7 +7,7 @@ import { buildLoanTx } from '@/lib/loans';
 import { buildSplitTx, newOneOffGroupId, resolveSplit, splitRemaining } from '@/lib/splits';
 import { formatCurrency, generateId } from '@/lib/utils';
 import { fold, nameMatches } from '@/lib/ai/tools';
-import {
+import { CONFIRM_FIRST,
   ACCOUNT, DATE, PlanError, accountOf, amountOf, categoryOf, dateOf, dayOf, has, needRead, numOf, personOf, pickByName, post, send, str, ymd,
   type ActionPath, type ActionRequest, type Ctx, type Draft,
 } from '@/lib/ai/actionCore';
@@ -182,6 +182,7 @@ export const RECORD_TOOLS = [
         account: ACCOUNT('Account it is charged to'),
         notes: { type: 'string' },
         active: { type: 'boolean' },
+        confirm_first: CONFIRM_FIRST,
       },
     },
   },

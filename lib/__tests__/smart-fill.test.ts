@@ -317,6 +317,84 @@ describe('Smart Fill — the request and its failures', () => {
   });
 });
 
+describe('Smart Fill — a bill for one group tab', () => {
+  type L = { label?: string; price: string; people?: string[]; everyone?: boolean; tax_rate?: string };
+  const none = { is_bill: true, total: '', description: '', account: '', category: '', date: '', final_parts: false, tax_rate: '', tax_amount: '', tax_mentioned: false, tax_included: false, tip_amount: '', tip_percent: '', discount: '', fees: '' };
+  const read = async (body: Record<string, unknown>, a: Partial<typeof none>, items: L[] = []) => {
+    ai.create.mockResolvedValue({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ ...none, ...a, items: items.map((x) => ({ label: '', people: [], everyone: false, tax_rate: '', ...x })) }) }] });
+    return call({ tab: 'ny', ...body });
+  };
+  const ok = async (...args: Parameters<typeof read>) => {
+    const res = await read(...args);
+    expect(res.status).toBe(200);
+    return (await res.json()) as import('@/lib/smartFill').BillFillResponse;
+  };
+  const mine = [{ price: '30', people: ['me'] }, { price: '50', people: ['An'] }, { price: '40', people: ['Binh'] }];
+
+  it('reads the example into 39 / 61 / 50', async () => {
+    const { bill } = await ok({ text: 'me 30, An 50, Binh 40, tax 10%, tip 18' }, { tax_rate: '10', tax_mentioned: true, tip_amount: '18' }, mine);
+    expect(bill).toMatchObject({ mode: 'items', needsTax: false, bill: { tax: '10', taxUnit: '%', tip: '18', tipUnit: '$' } });
+    const { calcBill } = await import('@/lib/billSplit');
+    const lines = bill!.bill.lines.map((l, i) => ({ ...l, id: String(i) }));
+    const r = calcBill({ ...bill!.bill, lines }, ['me', 'an', 'bi']);
+    expect([...r.rows.map((x) => x.total), r.total]).toEqual([39, 61, 50, 150]);
+    // …and through the real save route.
+    const f = m.funding.planSpendAdd(ny, { amount: r.total, mine: 39, account: 'card', description: 'Dinner', date: '2026-12-15', category: 'Food', otherShares: [61, 50] });
+    const { POST } = await import('@/app/api/funding/route');
+    expect((await POST(new NextRequest('http://test/api/funding', { method: 'POST', body: JSON.stringify(f) }))).status).toBe(200);
+    m.cache.clearCache();
+    const [saved] = await m.sheets.getFundings('mock', SID);
+    expect(saved.participants.map((p) => p.contributed)).toEqual([39, 61, 50]);
+    expect((await balances()).card).toBe(227);
+    // Editing only the note keeps every part, and the balance.
+    const txs = await m.sheets.getTransactions('mock', SID);
+    const [s] = m.funding.groupFundingSpends(saved.spendTxIds, txs);
+    const e = m.funding.planSpendEdit(saved, s, { amount: s.amount, mine: s.myShare, account: 'card', description: 'Pho', date: s.date, category: 'Food' }, txs, 'x');
+    expect(e.funding.participants).toEqual(saved.participants);
+    expect(e.funding.spendShares).toEqual(saved.spendShares);
+  });
+
+  it('final parts open as amounts, and whoever is not named keeps the rest', async () => {
+    const { bill } = await ok({ text: 'dinner 120, An 50, Bình 40, chase' }, { total: '120', description: 'dinner', account: 'chase', final_parts: true }, mine.slice(1));
+    expect(bill).toMatchObject({ mode: 'amounts', amount: '120', amounts: { an: '50', bi: '40' }, account: 'chk' });
+    expect(m.funding.fillShares(120, [null, 50, 40]).shares[0]).toBe(30);
+  });
+
+  it('asks for a tax that is mentioned without a rate', async () => {
+    expect((await ok({ text: 'me 30 An 50 plus tax' }, { tax_mentioned: true }, mine.slice(0, 2))).bill).toMatchObject({ needsTax: true, mode: 'items' });
+  });
+
+  it('leaves an item open when a name is unknown, ambiguous or not in the text', async () => {
+    const { bill, notes } = await ok({ text: 'Khoa 30, An 50' }, {}, [{ price: '30', people: ['Khoa'] }, { price: '50', people: ['An', 'Bình'] }]);
+    expect(bill!.bill.lines.map((l) => l.people)).toEqual([[], []]);
+    expect(notes).toContainEqual({ code: 'who', params: { said: 'Khoa' } });
+  });
+
+  it('a receipt photo never puts a person on an item by itself', async () => {
+    const photo = { type: 'image/jpeg', data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString('base64') };
+    const { bill, notes } = await ok({ photo, text: 'An had the pho, the rest shared by all' }, { total: '33.5', tax_amount: '3.5', tax_rate: '10' },
+      [{ label: 'Pho', price: '15', people: ['An'] }, { label: 'Tea', price: '5', people: ['Bình'] }, { label: 'Rolls', price: '10', everyone: true }]);
+    expect(bill!.bill.lines.map((l) => l.people)).toEqual([['an'], [], ['me', 'an', 'bi']]);
+    expect(bill).toMatchObject({ amount: '33.5', bill: { tax: '3.5', taxUnit: '$' } });
+    expect(notes[0]).toEqual({ code: 'photo' });
+  });
+
+  it('sends only this tab\'s people, and no balances', async () => {
+    await ok({ text: 'An 5' }, {}, []);
+    const sent = JSON.stringify(ai.create.mock.calls[0][0]);
+    for (const secret of ['1234.56', '9876', 'Secret Bank', 'Pizza', 'Anh Tuấn']) expect(sent).not.toContain(secret);
+  });
+
+  it('refuses other tabs and bad answers', async () => {
+    expect((await read({ text: 'x 5', tab: 'nope' }, {})).status).toBe(400);
+    expect((await read({ text: 'x 5' }, {}, [{ price: 'five' }])).status).toBe(502);
+    expect((await ok({ text: 'hello' }, { is_bill: false })).bill).toBeNull();
+    const before = await book_();
+    await ok({ text: 'An 5' }, {}, [{ price: '5', people: ['An'] }]);
+    expect(await book_()).toBe(before);
+  });
+});
+
 describe('Smart Fill — small checks', () => {
   it('cleans amounts and dates', () => {
     expect(['$1,234.50', '5', 5, '0', '-5', '1e9', '99999999999', 'five', '1.239'].map((x) => m.lib.cleanAmount(x))).toEqual(['1234.5', '5', '5', '', '', '', '', '', '1.24']);

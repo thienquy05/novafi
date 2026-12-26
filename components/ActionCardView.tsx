@@ -9,7 +9,7 @@ import type { ActionCard, ActionStatus } from '@/lib/ai/shared';
  * A planned change waiting for the user's OK, then how saving it went. Shared by Nova's
  * chat and Smart Fill; `children` (e.g. "please check" notes) sit above the buttons.
  */
-export function ActionCardView({ card, locked, onConfirm, onCancel, children }: { card: Pick<ActionCard, 'title' | 'lines' | 'status'>; locked: boolean; onConfirm: () => void; onCancel: () => void; children?: ReactNode }) {
+export function ActionCardView({ card, locked, onConfirm, onCancel, onUndo, children }: { card: Pick<ActionCard, 'title' | 'lines' | 'status'>; locked: boolean; onConfirm: () => void; onCancel: () => void; /** Shown on a saved card. */ onUndo?: () => void; children?: ReactNode }) {
   const { t } = useTranslation();
   const tone: Record<ActionStatus, string> = {
     pending: 'ring-indigo-200 dark:ring-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/30',
@@ -21,6 +21,7 @@ export function ActionCardView({ card, locked, onConfirm, onCancel, children }: 
     changed: 'ring-amber-200 dark:ring-amber-800 bg-amber-50/60 dark:bg-amber-950/30',
     cancelled: 'ring-slate-200 dark:ring-slate-700 bg-slate-50 dark:bg-slate-800/60 opacity-75',
     replaced: 'ring-slate-200 dark:ring-slate-700 bg-slate-50 dark:bg-slate-800/60 opacity-75',
+    undone: 'ring-slate-200 dark:ring-slate-700 bg-slate-50 dark:bg-slate-800/60 opacity-75',
   };
   return (
     <div className={cn('rounded-2xl ring-1 px-4 py-3 text-[13px] leading-relaxed', tone[card.status])}>
@@ -47,7 +48,7 @@ export function ActionCardView({ card, locked, onConfirm, onCancel, children }: 
           </div>
         ) : (
           <p className={cn('flex items-center gap-1.5 text-xs font-bold wrap-anywhere', {
-            'text-slate-500 dark:text-slate-400': card.status === 'running' || card.status === 'queued' || card.status === 'cancelled' || card.status === 'replaced',
+            'text-slate-500 dark:text-slate-400': card.status === 'running' || card.status === 'queued' || card.status === 'cancelled' || card.status === 'replaced' || card.status === 'undone',
             'text-emerald-700 dark:text-emerald-300': card.status === 'done',
             'text-rose-700 dark:text-rose-300': card.status === 'failed',
             'text-amber-700 dark:text-amber-300': card.status === 'changed' || card.status === 'unsaved',
@@ -55,8 +56,11 @@ export function ActionCardView({ card, locked, onConfirm, onCancel, children }: 
             {(card.status === 'running' || card.status === 'queued') && <Loader2 className="w-3.5 h-3.5 shrink-0 motion-safe:animate-spin" />}
             {card.status === 'done' && <Check className="w-3.5 h-3.5 shrink-0" />}
             {(card.status === 'failed' || card.status === 'changed' || card.status === 'unsaved') && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-            {(card.status === 'cancelled' || card.status === 'replaced') && <Ban className="w-3.5 h-3.5 shrink-0" />}
+            {(card.status === 'cancelled' || card.status === 'replaced' || card.status === 'undone') && <Ban className="w-3.5 h-3.5 shrink-0" />}
             {t(`advisor.action_${card.status}`)}
+            {card.status === 'done' && onUndo && (
+              <button type="button" onClick={onUndo} disabled={locked} className="-my-2 ml-auto min-h-11 px-3 rounded-xl text-sm font-bold text-indigo-600 dark:text-indigo-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-indigo-500">{t('common.undo')}</button>
+            )}
           </p>
         )}
       </div>

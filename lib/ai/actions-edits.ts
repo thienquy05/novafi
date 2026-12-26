@@ -1,8 +1,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { billParticipants, myBillShare, roundCents } from '@/lib/calculations';
 import {
-  allocateCents, defaultMyShare, hasCustomShares, participantOverpaid, participantOwed, participantRepaid,
-  planSpendEdit, planSpendRemoval, spendOtherShares, spendReimbursement, splitCents, totalContribution, type FundingSpend,
+  allocateCents, defaultMyShare, fillShares, hasCustomShares, participantOverpaid, participantOwed, participantRepaid,
+  planSpendEdit, planSpendRemoval, spendOtherShares, spendReimbursement, totalContribution, type FundingSpend,
 } from '@/lib/funding';
 import { isOneOffSplit, planSplitGroupEdit, resolveSplit } from '@/lib/splits';
 import { formatCurrency, generateId } from '@/lib/utils';
@@ -160,12 +160,10 @@ export function sharesOf(c: Ctx, f: Funding, amount: number, i: Record<string, u
     if (fixed.has(who)) throw new PlanError(`${name} is listed twice`, undefined, { code: 'sharesTwice', params: { name } });
     fixed.set(who, numOf(x?.amount, `amount for ${name}`));
   }
-  const total = sum([...fixed.values()]);
-  const rest = f.participants.filter((p) => !fixed.has(p));
-  if (total > amount + 0.005) throw new PlanError(`the shares add up to ${formatCurrency(total)}, more than the ${formatCurrency(amount)} bill`, undefined, { code: 'sharesOver', params: { sum: formatCurrency(total), amount: formatCurrency(amount) } });
-  if (!rest.length && Math.abs(total - amount) > 0.005) throw new PlanError(`the shares add up to ${formatCurrency(total)} but the bill is ${formatCurrency(amount)}`, undefined, { code: 'sharesShort', params: { sum: formatCurrency(total), amount: formatCurrency(amount) } });
-  const parts = splitCents(roundCents(amount - total), rest.length);
-  const shareOf = (p: FundingParticipant) => fixed.get(p) ?? parts[rest.indexOf(p)] ?? 0;
+  const { shares, sum: total, left } = fillShares(amount, f.participants.map((p) => fixed.get(p) ?? null));
+  if (left < 0) throw new PlanError(`the shares add up to ${formatCurrency(total)}, more than the ${formatCurrency(amount)} bill`, undefined, { code: 'sharesOver', params: { sum: formatCurrency(total), amount: formatCurrency(amount) } });
+  if (left > 0) throw new PlanError(`the shares add up to ${formatCurrency(total)} but the bill is ${formatCurrency(amount)}`, undefined, { code: 'sharesShort', params: { sum: formatCurrency(total), amount: formatCurrency(amount) } });
+  const shareOf = (p: FundingParticipant) => shares[f.participants.indexOf(p)];
   return { mine: me ? shareOf(me) : 0, otherShares: f.participants.filter((p) => !p.isMe).map(shareOf) };
 }
 

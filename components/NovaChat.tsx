@@ -1,13 +1,13 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Send, RotateCcw, X, AlertTriangle } from 'lucide-react';
+import { Send, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 import { ActionCardView } from '@/components/ActionCardView';
 import { NovaFace } from '@/components/NovaFace';
 import { useKeyboardViewport } from '@/hooks/useKeyboardViewport';
-import { runAction } from '@/lib/client/runAction';
+import { runAction, undoAction } from '@/lib/client/runAction';
 import { ACTION_END, ACTION_MARK, MAX_TURNS, MAX_USER_CHARS, STREAM_ERROR_MARK, actionNote, type ActionCard, type ActionStatus, type ChatMessage } from '@/lib/ai/shared';
 
 // Nova chat as a floating bubble on every app page (mounted once in
@@ -166,7 +166,7 @@ export function NovaChat() {
       const actions = toCards(cards, ids);
       setMessages((list) => [...markReplaced(list.slice(0, -1), cards), { role: 'assistant', content: text.trim(), actions }]);
       if (failKey) setError(failKey.trim());
-      // Only plans the user already approved in words ("yes" to the cards above) start here,
+      // Only plans the user already approved in words ("yes" to the cards above), or one clear everyday entry, start here,
       // one after another; everything else waits for its Confirm button.
       enqueueRef.current((actions ?? []).filter((a) => !a.needsConfirm));
     } catch (err) {
@@ -182,9 +182,9 @@ export function NovaChat() {
     }
   }, []);
 
-  const setStatus = useCallback((id: string, status: ActionStatus) => {
+  const setStatus = useCallback((id: string, status: ActionStatus, undo?: ActionCard['undo']) => {
     setMessages((list) => list.map((m) => (m.actions?.some((a) => a.id === id)
-      ? { ...m, actions: m.actions.map((a) => (a.id === id ? { ...a, status } : a)) }
+      ? { ...m, actions: m.actions.map((a) => (a.id === id ? { ...a, status, undo } : a)) }
       : m)));
   }, []);
 
@@ -197,20 +197,19 @@ export function NovaChat() {
   const drainingRef = useRef(false);
   const enqueue = useCallback((cards: ActionCard[]) => {
     const fresh = cards.filter((c) => !startedRef.current.has(c.id));
-    if (!fresh.length) return;
     for (const c of fresh) {
       startedRef.current.add(c.id);
       setStatus(c.id, 'queued');
     }
     queueRef.current.push(...fresh);
-    if (drainingRef.current) return;
+    if (drainingRef.current || !queueRef.current.length) return;
     drainingRef.current = true;
     void (async () => {
       try {
         for (let card = queueRef.current.shift(); card; card = queueRef.current.shift()) {
           setStatus(card.id, 'running');
-          const status = await runAction(card);
-          setStatus(card.id, status);
+          const { status, undo } = await runAction(card);
+          setStatus(card.id, status, undo);
           if (status !== 'done') {
             // Never push on after a problem: the cards behind it go back to waiting for the user.
             const rest = queueRef.current.splice(0);
@@ -228,6 +227,25 @@ export function NovaChat() {
   }, [setStatus]);
   const enqueueRef = useRef(enqueue);
   useEffect(() => { enqueueRef.current = enqueue; }, [enqueue]);
+
+  /** Take back a saved card. If that isn't possible the card stays saved and says why. */
+  const takeBack = useCallback(async (card: ActionCard) => {
+    if (!card.undo || drainingRef.current) return;
+    drainingRef.current = true;
+    setError(null);
+    setStatus(card.id, 'running');
+    try {
+      const status = await undoAction(card.undo);
+      if (status === 'done') setStatus(card.id, 'undone');
+      else {
+        setStatus(card.id, 'done', status === 'unsaved' ? card.undo : undefined);
+        setError('advisor.undoFailed');
+      }
+    } finally {
+      drainingRef.current = false;
+      enqueueRef.current([]); // cards approved meanwhile
+    }
+  }, [setStatus]);
 
   const startFresh = useCallback(() => {
     abortRef.current?.abort();
@@ -398,6 +416,7 @@ export function NovaChat() {
                           locked={busy && i === messages.length - 1}
                           onConfirm={() => { if (a.status === 'pending') enqueue([a]); }}
                           onCancel={() => { if (a.status === 'pending' && !startedRef.current.has(a.id)) setStatus(a.id, 'cancelled'); }}
+                          onUndo={a.undo && (() => void takeBack(a))}
                         />
                       ))}
                       {/* Several cards waiting → one tap approves them all; they still save one by one, in order. */}

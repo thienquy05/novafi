@@ -1,4 +1,5 @@
 import type { ActionCard } from '@/lib/ai/shared';
+import type { Bill, BillLine } from '@/lib/billSplit';
 
 // Smart Fill types and pure helpers shared by /api/ai/fill and the screens (no server imports).
 
@@ -40,7 +41,7 @@ export type FillDraft = {
 
 export type FillField = 'amount' | 'description' | 'account' | 'to' | 'category' | 'date' | 'frequency' | 'direction' | 'person' | 'tab' | 'target' | `share.${number}`;
 /** Something to double-check, worded by the screen (smartFill.note_<code>). */
-export type FillNote = { code: 'match' | 'categoryPast' | 'categoryAi' | 'amount' | 'date' | 'photo'; params?: Record<string, string> };
+export type FillNote = { code: 'match' | 'categoryPast' | 'categoryAi' | 'amount' | 'date' | 'photo' | 'who' | 'account'; params?: Record<string, string> };
 /** The one field that is still needed. */
 export type FillAsk = {
   field: FillField;
@@ -54,11 +55,24 @@ export type FillForm = { type: 'expense' | 'income' | 'transfer'; amount: string
 export type FillCard = Pick<ActionCard, 'fp' | 'tool' | 'input' | 'title' | 'lines'>;
 export type FillItem = { draft: FillDraft; notes: FillNote[] } & (
   | { status: 'form'; form: FillForm; asks: FillAsk[] }
-  | { status: 'card'; card: FillCard }
+  | { status: 'card'; card: FillCard; /** One clear everyday entry: saved without asking, with Undo. */ auto?: boolean }
   | { status: 'ask'; ask: FillAsk }
   | { status: 'problem'; code: string; params?: Record<string, string> }
 );
 export type FillResponse = { items: FillItem[]; /** The text held more than MAX_FILL_ITEMS things. */ more?: boolean };
+
+/** A bill read for one open group tab's spending form. '' = not said: the form keeps what it has. */
+export type BillFill = {
+  amount: string; description: string; account: string; category: string; date: string;
+  mode: 'equal' | 'amounts' | 'items';
+  /** amounts mode: participant id → part, as typed. Someone missing gets an equal part of the rest. */
+  amounts: Record<string, string>;
+  /** items mode. An item with no people still has to be given to someone. */
+  bill: Omit<Bill, 'lines'> & { lines: Omit<BillLine, 'id'>[] };
+  /** Tax is mentioned but not how much: the form asks next to that field. */
+  needsTax: boolean;
+};
+export type BillFillResponse = { bill: BillFill | null; notes: FillNote[] };
 
 /** Prefix of an answer that adds a new person instead of picking an existing one. */
 export const ADD_PERSON = 'new:';

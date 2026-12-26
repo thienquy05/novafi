@@ -1,10 +1,9 @@
 'use client';
-import { useState, useEffect, useId } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
-import { Select } from '@/components/ui/Select';
+import { CompactInput, CompactSelect, Segmented } from '@/components/ui/CompactField';
 import { Modal } from '@/components/ui/Modal';
 import { SmartFill, askText } from '@/components/SmartFill';
 import { clearFill, mergeFill, type FillAsk, type FillForm } from '@/lib/smartFill';
@@ -33,7 +32,6 @@ type QuickAddVariant = 'header' | 'fab' | 'sidebar' | 'navFab';
 
 export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, variant = 'header' }: { accounts?: Account[]; bills?: Bill[]; variant?: QuickAddVariant }) {
   const router = useRouter();
-  const amountId = useId();
   const { t } = useTranslation();
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -113,12 +111,15 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
     setAsks([]);
   }
 
+  /** Nothing typed or chosen by hand: only then may a clear sentence be saved without using the form. */
+  const untouched = !form.tags && (form.type === 'expense' || filled.size > 0) && (form.date === today() || filled.has('date'))
+    && (['amount', 'description', 'category', 'account', 'toAccount'] as const).every((k) => !form[k] || filled.has(k));
+
   /** "Which account?" under a field Smart Fill couldn't find, until it has a value. */
   const missingText = (field: 'amount' | 'category' | 'account' | 'toAccount') => {
     const ask = form[field] ? undefined : asks.find((a) => a.field === (field === 'toAccount' ? 'to' : field));
     return ask && (field !== 'category' || form.type !== 'transfer') ? askText(t, ask, form.type === 'transfer') : undefined;
   };
-  const amountMissing = missingText('amount');
 
   function handleOpen() {
     setForm(emptyForm());
@@ -221,96 +222,41 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
       )}
 
       <Modal open={open} onClose={handleClose} title={t('quickAdd.title')}>
-        <div className="space-y-4 pt-1 pb-4">
-          <SmartFill onForm={handleFill} onCards={handleCards} onSaved={() => router.refresh()} />
+        <div className="pt-1">
+        <SmartFill onForm={handleFill} onCards={handleCards} onSaved={() => router.refresh()} autoSave={untouched}>
+        <div className="space-y-2.5 pb-3">
+          <Segmented
+            label={t('quickAdd.title')}
+            value={form.type}
+            onChange={handleTypeChange}
+            options={[
+              { value: 'expense', label: t('quickAdd.expenseLabel'), tone: 'text-rose-600 dark:text-rose-400' },
+              { value: 'income', label: t('quickAdd.incomeLabel'), tone: 'text-emerald-600 dark:text-emerald-400' },
+              { value: 'transfer', label: t('common.transfer'), tone: 'text-blue-600 dark:text-blue-400' },
+            ]}
+          />
 
-          {/* Expense / Income / Transfer toggle */}
-          <div className="flex p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-700">
-            {(['expense', 'income', 'transfer'] as const).map((tp) => (
-              <button
-                key={tp}
-                type="button"
-                aria-pressed={form.type === tp}
-                onClick={() => handleTypeChange(tp)}
-                className={`flex-1 py-2.5 text-sm font-bold rounded-xl transition-all duration-200 ${
-                  form.type === tp
-                    ? tp === 'expense'
-                      ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-sm'
-                      : tp === 'income'
-                        ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                        : 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'
-                }`}
-              >
-                {tp === 'expense' ? t('quickAdd.expenseLabel') : tp === 'income' ? t('quickAdd.incomeLabel') : t('common.transfer')}
-              </button>
-            ))}
-          </div>
-
-          {/* Amount */}
-          <div>
-            <label htmlFor={amountId} className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1.5">
-              {t('quickAdd.amountLabel')}
-            </label>
-            <div className="relative flex items-center">
-              <span className="absolute left-4 text-2xl font-bold text-slate-400 dark:text-slate-500 pointer-events-none select-none">$</span>
-              <input
-                id={amountId}
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.01"
-                placeholder="0.00"
-                value={form.amount}
-                onChange={(e) => edit('amount', e.target.value)}
-                className="w-full pl-10 pr-4 py-3.5 text-2xl font-extrabold text-slate-900 dark:text-slate-100 placeholder-slate-300 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 rounded-2xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              />
-            </div>
-            {amountMissing && <p className="mt-1.5 ml-1 text-xs font-bold text-rose-500 dark:text-rose-400">{amountMissing}</p>}
-          </div>
-
-          {/* Date + Description */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label={t('common.date')}
-              type="date"
-              value={form.date}
-              onChange={(e) => edit('date', e.target.value)}
+          <div className="grid grid-cols-2 gap-2.5">
+            <CompactInput
+              label={t('quickAdd.amountLabel')} error={missingText('amount')} filled={filled.has('amount')}
+              type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00"
+              value={form.amount} onChange={(e) => edit('amount', e.target.value)}
+              inputClassName="text-xl font-extrabold"
             />
-            <Input
-              label={t('common.description')}
-              placeholder={t('transactions.phDescription')}
-              value={form.description}
-              onChange={(e) => edit('description', e.target.value)}
+            <CompactInput label={t('common.date')} filled={filled.has('date')} type="date" value={form.date} onChange={(e) => edit('date', e.target.value)} />
+            <CompactInput
+              className="col-span-2" label={t('common.description')} filled={filled.has('description')} placeholder={t('transactions.phDescription')}
+              value={form.description} onChange={(e) => edit('description', e.target.value)}
             />
-          </div>
-
-          <div>
-            <Input
-              label={t('transactions.tags')}
-              placeholder={t('transactions.tagsPlaceholder')}
-              value={form.tags}
-              autoComplete="off"
-              onChange={(e) => edit('tags', e.target.value)}
-            />
-            <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500 mt-1">{t('transactions.tagsHint')}</p>
-          </div>
-
-          {/* Category + Account (or From/To for transfers) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {form.type !== 'transfer' && (
-              <Select
-                label={t('common.category')}
-                value={form.category}
+              <CompactSelect
+                label={t('common.category')} error={missingText('category')} filled={filled.has('category')} value={form.category}
                 options={[{ value: '', label: t('common.selectPlaceholder') }, ...categories.map((c) => ({ value: c, label: c }))]}
-                error={missingText('category')}
                 onChange={(e) => edit('category', e.target.value)}
               />
             )}
-            <Select
-              label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')}
-              value={form.account}
-              error={missingText('account')}
+            <CompactSelect
+              label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')} error={missingText('account')} filled={filled.has('account')} value={form.account}
               options={[
                 { value: '', label: t('common.selectPlaceholder') },
                 ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? t('quickAdd.optionOwed', { name: a.name, amount: formatCurrency(a.balance) }) : `${a.name} (${formatCurrency(a.balance)})` })),
@@ -318,10 +264,8 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
               onChange={(e) => edit('account', e.target.value)}
             />
             {form.type === 'transfer' && (
-              <Select
-                label={t('transactions.toAccount')}
-                value={form.toAccount}
-                error={missingText('toAccount')}
+              <CompactSelect
+                label={t('transactions.toAccount')} error={missingText('toAccount')} filled={filled.has('toAccount')} value={form.toAccount}
                 options={[
                   { value: '', label: t('common.selectPlaceholder') },
                   ...accounts.filter((a) => a.id !== form.account && a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? t('quickAdd.optionPayOff', { name: a.name, amount: formatCurrency(a.balance) }) : `${a.name} (${formatCurrency(a.balance)})` })),
@@ -329,6 +273,10 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
                 onChange={(e) => edit('toAccount', e.target.value)}
               />
             )}
+            <CompactInput
+              className="col-span-2" label={t('transactions.tags')} placeholder={t('transactions.tagsPlaceholder')} title={t('transactions.tagsHint')}
+              value={form.tags} autoComplete="off" onChange={(e) => edit('tags', e.target.value)}
+            />
           </div>
 
           {form.type === 'transfer' && form.toAccount && (() => {
@@ -337,7 +285,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
             const amt = parseFloat(form.amount) || 0;
             if (!toAcc || !amt) return null;
             return (
-              <div className="text-sm text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-1">
+              <div className="text-sm text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 rounded-2xl px-3.5 py-2 flex flex-wrap gap-x-3">
                 {isDebt ? <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">{t('quickAdd.creditPayoff')}</p><p className="font-medium text-xs">{t('quickAdd.balanceAfter')} <span className="text-slate-900 dark:text-slate-100 font-bold">{t('quickAdd.owedAmount', { amount: formatCurrency(Math.max(0, toAcc.balance - amt)) })}</span></p></> : <><p className="text-blue-600 dark:text-blue-400 font-bold text-xs">{t('quickAdd.transferPreview')}</p><p className="font-medium text-xs">{t('quickAdd.accountAfter', { name: toAcc.name })} <span className="text-slate-900 dark:text-slate-100 font-bold">{formatCurrency(toAcc.balance + amt)}</span></p></>}
               </div>
             );
@@ -361,14 +309,14 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
                   ? t('quickAdd.safeguardDetailWithBills', { projected: formatCurrency(safety.projectedBalance), bills: formatCurrency(safety.upcomingTotal) })
                   : t('quickAdd.safeguardDetail', { projected: formatCurrency(safety.projectedBalance) }));
             return (
-              <div className={`flex items-start gap-3 px-4 py-3 rounded-2xl border ${
+              <div className={`flex items-start gap-2 px-3.5 py-2 rounded-2xl border ${
                 severe
                   ? 'bg-rose-50 dark:bg-rose-900/30 border-rose-200 dark:border-rose-800/50'
                   : 'bg-amber-50 dark:bg-amber-900/30 border-amber-200 dark:border-amber-800/50'
               }`}>
-                <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${severe ? 'text-rose-500 dark:text-rose-400' : 'text-amber-500 dark:text-amber-400'}`} />
+                <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${severe ? 'text-rose-500 dark:text-rose-400' : 'text-amber-500 dark:text-amber-400'}`} />
                 <div className="min-w-0">
-                  <p className={`text-sm font-bold ${severe ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                  <p className={`text-xs font-bold ${severe ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300'}`}>
                     {title}
                   </p>
                   <p className={`text-xs font-medium mt-0.5 ${severe ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`}>
@@ -381,7 +329,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
           })()}
         </div>
 
-        <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
+        <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-3">
           {saveFailed && <p role="alert" className="mb-3 text-xs font-bold text-rose-600 dark:text-rose-400">{t('quickAdd.saveFailed')}</p>}
           <div className="flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={handleClose}>
@@ -395,6 +343,8 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
               {saving ? t('common.saving') : t('common.save')}
             </Button>
           </div>
+        </div>
+        </SmartFill>
         </div>
       </Modal>
     </>

@@ -20,7 +20,7 @@ export type ActionPath =
   | '/api/recategorize' | '/api/undo';
 export type ActionRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: ActionPath; body: unknown };
 /** `requests` run in order through the write routes; `request` is the first one (most plans have exactly one). */
-export type ActionPlan = { tool: string; title: string; lines: string[]; risky: boolean; request: ActionRequest; requests: ActionRequest[]; fp: string };
+export type ActionPlan = { tool: string; title: string; lines: string[]; risky: boolean; /** Something was matched only roughly. */ loose: boolean; request: ActionRequest; requests: ActionRequest[]; fp: string };
 /** Why a plan was refused, for screens that explain it in the user's language (`error` itself is written for Nova). */
 export type PlanProblem = { code: 'ambiguous' | 'unknown' | 'unavailable' | 'exists' | 'sharesOver' | 'sharesShort' | 'sharesTwice' | 'notInTab' | 'fixedTab'; params?: Record<string, string> };
 export type PlanResult = { ok: true; plan: ActionPlan } | { ok: false; error: string; options?: string[]; problem?: PlanProblem };
@@ -31,7 +31,7 @@ export class PlanError extends Error {
 
 export const CONFIRM_FIRST = {
   type: 'boolean',
-  description: 'true when you had to assume something the user did not say (account, amount, person, date); say what you assumed in your reply. Every action waits for the user\'s OK anyway.',
+  description: 'true when you had to assume something the user did not say (account, amount, person, date); say what you assumed in your reply. Also true when the request is unclear, unusual, hypothetical, or might be a mistake or a duplicate. false only when every detail comes from the user\'s own words: a single clear expense, income, transfer or new subscription may then be saved right away. When in doubt, true.',
 } as const;
 export const DATE = { type: 'string', description: 'YYYY-MM-DD; default today.' } as const;
 export const TAB = { type: 'string', description: 'Group tab name (or its start), as listed by accounts_and_tabs.' } as const;

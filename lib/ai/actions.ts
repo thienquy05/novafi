@@ -11,7 +11,7 @@ import { buildLoanTx } from '@/lib/loans';
 import { buildSplitTx, splitRemaining } from '@/lib/splits';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import {
-  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, makeCtx, needRead, personIn, pickByName, str, tabOf, ymd,
+  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, makeCtx, needRead, personIn, pickByName, str, tabOf,
   type ActionEnv, type ActionRequest, type Ctx, type Draft, type PlanResult,
 } from '@/lib/ai/actionCore';
 import { RECORD_PLANNERS, RECORD_TOOLS } from '@/lib/ai/actions-records';
@@ -56,7 +56,7 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'transfer_money',
-    description: 'Move money between two of the user\'s accounts (also paying a credit card from checking). Always waits for OK.',
+    description: 'Move money between two of the user\'s accounts (also paying a credit card from checking).',
     input_schema: {
       type: 'object',
       properties: {
@@ -617,7 +617,7 @@ export function planAction(tool: string, input: unknown, env: ActionEnv): PlanRe
     if (!requests.length || requests.length > MAX_REQUESTS) throw new PlanError('that is too much for one action; split it into smaller ones');
     // One request keeps its plain fingerprint; several are fingerprinted together, in order.
     const fp = fingerprint(tool, requests.length === 1 ? requests[0] : requests, knownStrings(env), d.guard);
-    return { ok: true, plan: { title: d.title, lines: d.lines, risky: d.risky || ctx.flags.loose, request: requests[0], requests, tool, fp } };
+    return { ok: true, plan: { title: d.title, lines: d.lines, risky: d.risky || ctx.flags.loose, loose: ctx.flags.loose, request: requests[0], requests, tool, fp } };
   } catch (e) {
     if (e instanceof PlanError) return { ok: false, error: e.message, ...(e.options?.length ? { options: e.options } : {}), ...(e.problem ? { problem: e.problem } : {}) };
     console.error('[nova action]', tool, e);

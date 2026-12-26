@@ -2,14 +2,19 @@ import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/apiRoute';
 import { askJson, getClaude, rateLimited } from '@/lib/ai/claude';
 import { cleanDraft, fillParams, readAnswer, resolveDraft, resolveReading } from '@/lib/ai/fill';
+import { billParams, readBill } from '@/lib/ai/fillBill';
 import { loadAdvisorInputs } from '@/lib/ai/load';
-import { MAX_FILL_ITEMS, MAX_FILL_TEXT, MAX_PHOTO_CHARS, PHOTO_TYPES, type FillDraft, type FillResponse } from '@/lib/smartFill';
+import { MAX_FILL_ITEMS, MAX_FILL_TEXT, MAX_PHOTO_CHARS, PHOTO_TYPES, type BillFillResponse, type FillDraft, type FillResponse } from '@/lib/smartFill';
 
 // Smart Fill: reads a sentence and/or a photo into a filled form or confirm cards.
 //   { text?, photo?: { type, data } }  → asks the AI once, then matches in code.
 //   { drafts }                         → matches again (an answered question, or data that
 //                                        changed after another card was saved). No AI call.
-// Saves nothing: cards are confirmed one by one through /api/advisor/execute. The text and
+//   { text?, photo?, tab: id }         → reads ONE bill for that open group tab's spending
+//                                        form instead (items, people, tax, tip).
+//   { …, auto: true }                  → one clear everyday entry may come back marked `auto`:
+//                                        the browser saves it at once and offers Undo.
+// Saves nothing itself: cards go one by one through /api/advisor/execute. The text and
 // the photo are never stored or logged — errors log only their type.
 export const maxDuration = 60;
 
@@ -27,7 +32,7 @@ function parsePhoto(v: unknown): Photo | null {
 }
 
 export const POST = withSession(async (ctx) => {
-  const body = (await ctx.req.json().catch(() => null)) as { text?: unknown; photo?: unknown; drafts?: unknown } | null;
+  const body = (await ctx.req.json().catch(() => null)) as { text?: unknown; photo?: unknown; drafts?: unknown; tab?: unknown; auto?: unknown } | null;
   if (!body || typeof body !== 'object') return fail('bad_request', 400);
   const again = body.drafts !== undefined;
 
@@ -56,10 +61,23 @@ export const POST = withSession(async (ctx) => {
   const env = { ...inputs.toolEnv, lang: inputs.lang };
   if (!client) return NextResponse.json({ items: drafts.map((d) => resolveDraft(d, env)) } satisfies FillResponse);
 
+  if (body.tab !== undefined) {
+    if (env.unavailable?.includes('group tabs')) return fail('data_unavailable', 502);
+    const tab = env.fundings.find((f) => f.id === body.tab && f.autoSplit && !f.closed);
+    if (!tab) return fail('bad_request', 400);
+    try {
+      const answer = await askJson(client, billParams(env, tab, text, photo), { timeout: 40_000, maxRetries: 0 });
+      return NextResponse.json(readBill(answer, text, !!photo, tab, env) satisfies BillFillResponse);
+    } catch (err) {
+      console.error('[smart fill]', err instanceof Error ? err.name : 'error', (err as { status?: unknown } | null)?.status ?? '');
+      return fail('ai_failed', 502);
+    }
+  }
+
   try {
     const answer = await askJson(client, fillParams(env, text, photo), { timeout: 25_000, maxRetries: 1 });
     const reading = readAnswer(answer, text, !!photo);
-    return NextResponse.json({ items: resolveReading(reading, env), ...(reading.more ? { more: true } : {}) } satisfies FillResponse);
+    return NextResponse.json({ items: resolveReading(reading, env, body.auto === true && !photo ? text : undefined), ...(reading.more ? { more: true } : {}) } satisfies FillResponse);
   } catch (err) {
     console.error('[smart fill]', err instanceof Error ? err.name : 'error', (err as { status?: unknown } | null)?.status ?? '');
     return fail('ai_failed', 502);

@@ -81,12 +81,25 @@ export function shiftAutoSplit(f: Funding, dOthers: number, dMine: number): Fund
   return { ...f, participants, totalContributed: totalContribution(participants) };
 }
 
+/**
+ * Who pays what of one bill when some parts are given: a number is that person's part
+ * (0 = not part of this bill), null = an equal part of what the others leave. `left` is
+ * what nobody pays yet (negative = the parts are more than the bill); only 0 can be saved.
+ */
+export function fillShares(amount: number, given: (number | null)[]): { shares: number[]; sum: number; left: number } {
+  const sum = round(given.reduce<number>((s, x) => s + (x ?? 0), 0));
+  const rest = round(amount - sum);
+  const blanks = given.filter((x) => x == null).length;
+  const parts = splitCents(Math.max(0, rest), blanks);
+  return { shares: given.map((x) => x ?? parts.shift() ?? 0), sum, left: blanks && rest > 0 ? 0 : rest };
+}
+
 // ── Custom shares of one open-tab spend ───────────────────────────────────────
 // A spend is split equally unless it carries its own `spendShares` entry. Keeping
 // who-pays-what per spend lets a later edit or delete take back exactly what that
 // spend added to each person.
 
-const shareKey = (p: FundingParticipant) => p.id || p.name;
+export const shareKey = (p: FundingParticipant) => p.id || p.name;
 const nonMe = (f: Pick<Funding, 'participants'>) => f.participants.filter((p) => !p.isMe);
 
 /** What each other person (roster order) pays of a spend whose others' portion is `othersTotal`. */
