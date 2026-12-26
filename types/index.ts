@@ -350,6 +350,11 @@ export interface Funding {
   // the group — the others' portion is added to their `contributed` (what they owe), so
   // they can pay back any time. Absent/false = the classic fixed-pledge tab.
   autoSplit?: boolean;
+  // Open tab spends that were NOT split equally: spend grouping key (see
+  // groupFundingSpends) → participant (id, or name on legacy rows) → that person's part.
+  // Only the other people; the user's part is the spend's expense row. Absent = equal.
+  spendShares?: Record<string, Record<string, number>>;
+  defaultCategory?: string; // category a new spend starts with; absent = 'Other'
   // ── REAL pools only ──
   poolAccountId?: string;   // the account holding the real cash — a chosen deposit account (legacy pools reference an auto-created `pool` account until migrated)
   target?: number;          // optional savings-goal target (drives a progress bar); 0/absent = none

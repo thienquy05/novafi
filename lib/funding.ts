@@ -81,6 +81,49 @@ export function shiftAutoSplit(f: Funding, dOthers: number, dMine: number): Fund
   return { ...f, participants, totalContributed: totalContribution(participants) };
 }
 
+// ── Custom shares of one open-tab spend ───────────────────────────────────────
+// A spend is split equally unless it carries its own `spendShares` entry. Keeping
+// who-pays-what per spend lets a later edit or delete take back exactly what that
+// spend added to each person.
+
+const shareKey = (p: FundingParticipant) => p.id || p.name;
+const nonMe = (f: Pick<Funding, 'participants'>) => f.participants.filter((p) => !p.isMe);
+
+/** What each other person (roster order) pays of a spend whose others' portion is `othersTotal`. */
+export function spendOtherShares(f: Pick<Funding, 'participants' | 'spendShares'>, spendKey: string, othersTotal: number): number[] {
+  const others = nonMe(f);
+  const stored = f.spendShares?.[spendKey];
+  const weights = others.map((p) => stored?.[shareKey(p)] ?? 0);
+  // Scales with the bill when its amount changed; otherwise returns the stored amounts as they are.
+  return stored && weights.some((w) => w > 0) ? allocateCents(othersTotal, weights) : splitCents(othersTotal, others.length);
+}
+
+export const hasCustomShares = (f: Pick<Funding, 'spendShares'>, spendKey: string) => !!f.spendShares?.[spendKey];
+
+/** Move an open tab's running shares from one version of a spend to the next (null = no spend). `custom` = the next version's own per-person amounts. */
+function moveSpendShares(
+  f: Funding,
+  prev: { key: string; others: number; mine: number } | null,
+  next: { key: string; others: number; mine: number; custom?: number[] } | null,
+): Funding {
+  const wasCustom = !!prev && hasCustomShares(f, prev.key);
+  const custom = next?.custom ?? (wasCustom && next ? spendOtherShares(f, prev!.key, next.others) : undefined);
+  const spendShares = { ...f.spendShares };
+  if (prev) delete spendShares[prev.key];
+  if (next && custom) spendShares[next.key] = Object.fromEntries(nonMe(f).map((p, i) => [shareKey(p), custom[i]]));
+  const base: Funding = { ...f, spendShares: Object.keys(spendShares).length ? spendShares : undefined };
+  const dMine = round((next?.mine ?? 0) - (prev?.mine ?? 0));
+  if (!wasCustom && !custom) return shiftAutoSplit(base, (next?.others ?? 0) - (prev?.others ?? 0), dMine);
+  const before = prev ? spendOtherShares(f, prev.key, prev.others) : [];
+  const after = next ? custom ?? splitCents(next.others, nonMe(f).length) : [];
+  let i = 0;
+  const participants = base.participants.map((p) => {
+    const d = p.isMe ? dMine : (after[i] ?? 0) - (before[i++] ?? 0);
+    return { ...p, contributed: Math.max(0, round(p.contributed + d)) };
+  });
+  return { ...base, participants, totalContributed: totalContribution(participants) };
+}
+
 // ── Repayment / settle-up math ────────────────────────────────────────────────
 // Each NON-me participant pledged `contributed`; what they still owe you is that
 // pledge minus everything they've paid back. The "me" row is the user's own money
@@ -350,7 +393,10 @@ export function syncFundingTxAmount(f: Funding, original: Transaction, updated: 
   if (f.spendTxIds.includes(updated.id)) {
     const next = { ...f, spent: Math.max(0, round(f.spent + delta)) };
     // Open tab: the transfer row is the others' portion, the expense row is the host's.
-    return f.autoSplit ? shiftAutoSplit(next, updated.type === 'transfer' ? delta : 0, updated.type === 'transfer' ? 0 : delta) : next;
+    if (!f.autoSplit) return next;
+    if (updated.type !== 'transfer') return shiftAutoSplit(next, 0, delta);
+    const key = original.createdAt || original.id;
+    return moveSpendShares(next, { key, others: original.amount, mine: 0 }, { key, others: updated.amount, mine: 0 });
   }
   if ((f.reimbursements ?? []).some((r) => r.id === updated.id)) {
     return { ...f, reimbursements: f.reimbursements!.map((r) => (r.id === updated.id ? { ...r, amount: round(updated.amount) } : r)) };
@@ -372,7 +418,10 @@ export function syncFundingTxRemoval(f: Funding, tx: Transaction): Funding | nul
       spendTxIds: f.spendTxIds.filter((id) => id !== tx.id),
       spent: Math.max(0, round(f.spent - tx.amount)),
     };
-    return f.autoSplit ? shiftAutoSplit(next, tx.type === 'transfer' ? -tx.amount : 0, tx.type === 'transfer' ? 0 : -tx.amount) : next;
+    if (!f.autoSplit) return next;
+    return tx.type === 'transfer'
+      ? moveSpendShares(next, { key: tx.createdAt || tx.id, others: tx.amount, mine: 0 }, null)
+      : shiftAutoSplit(next, 0, -tx.amount);
   }
   if ((f.reimbursements ?? []).some((r) => r.id === tx.id)) {
     // The payback row is gone, so the spend is owed back again.
@@ -741,9 +790,78 @@ export function resplitOpenTab(
   });
   const next = participants.map((p, i) => ({ ...p, contributed: round(shares[i] ?? 0) }));
   return {
-    funding: { ...f, participants: next, totalContributed: totalContribution(next), spendTxIds },
+    // The new totals replace whatever single spends were split into.
+    funding: { ...f, participants: next, totalContributed: totalContribution(next), spendTxIds, spendShares: undefined },
     addTxs,
     removeTxIds,
     rebuiltSpends,
   };
+}
+
+// ── Recording, editing and deleting a spend ───────────────────────────────────
+// Shared by the Funding page and Nova: each returns the updated pool plus the ledger
+// rows to add / reverse, ready for POST /api/funding.
+
+export type SpendInput = {
+  amount: number;
+  mine: number;
+  account: string;
+  description: string;
+  date: string;
+  category: string;
+  /** Open tab only: each other person's part (roster order). Omit = equal, or an edited spend's own split scaled to the new amount. */
+  otherShares?: number[];
+};
+export type SpendPlan = { funding: Funding; addTxs: Transaction[]; removeTxIds: string[] };
+
+export function planSpendAdd(f: Funding, s: SpendInput): SpendPlan {
+  const addTxs = buildSpendTxs(s.account, s.amount, s.mine, s.description, s.date, s.category);
+  let funding: Funding = { ...f, spent: round(f.spent + s.amount), spendTxIds: [...f.spendTxIds, ...addTxs.map((x) => x.id)] };
+  if (f.autoSplit) funding = moveSpendShares(funding, null, { key: addTxs[0]?.createdAt ?? '', others: round(s.amount - s.mine), mine: s.mine, custom: s.otherShares });
+  return { funding, addTxs, removeTxIds: [] };
+}
+
+/**
+ * Edit a spend. Its rows are rebuilt but keep their ids, createdAt (so the spend keeps
+ * its grouping key and place in the ledger) and tags. A spend that was already
+ * reimbursed stays reimbursed, for its new amount and account.
+ */
+export function planSpendEdit(f: Funding, old: FundingSpend, s: SpendInput, transactions: Transaction[], reimburseDescription: string): SpendPlan {
+  const rows = transactions.filter((t) => old.txIds.includes(t.id));
+  const createdAt = rows.find((r) => r.createdAt)?.createdAt;
+  const addTxs = buildSpendTxs(s.account, s.amount, s.mine, s.description, s.date, s.category).map((tx) => {
+    const same = rows.find((r) => r.type === tx.type);
+    const tags = (same ?? rows.find((r) => r.tags?.length))?.tags;
+    return { ...tx, id: same?.id ?? tx.id, createdAt: createdAt || tx.createdAt, ...(tags ? { tags } : {}) };
+  });
+  const key = addTxs[0]?.createdAt ?? old.key;
+  const moneyMoved = round(old.amount) !== round(s.amount) || old.chargedAccount !== s.account;
+  const payback = key !== old.key || moneyMoved || old.description !== s.description
+    ? rebuildReimbursement(f, old.key, { key, chargedAccount: s.account, amount: s.amount }, reimburseDescription)
+    : null;
+  let funding: Funding = {
+    ...f,
+    spent: Math.max(0, round(f.spent - old.amount + s.amount)),
+    spendTxIds: [...f.spendTxIds.filter((id) => !old.txIds.includes(id)), ...addTxs.map((x) => x.id)],
+    ...(payback ? { reimbursements: payback.reimbursements } : {}),
+  };
+  if (f.autoSplit) {
+    funding = moveSpendShares(funding,
+      { key: old.key, others: round(old.amount - old.myShare), mine: old.myShare },
+      { key, others: round(s.amount - s.mine), mine: s.mine, custom: s.otherShares });
+  }
+  return { funding, addTxs: [...addTxs, ...(payback?.addTxs ?? [])], removeTxIds: [...old.txIds, ...(payback?.removeTxIds ?? [])] };
+}
+
+/** Delete a spend; the payback the pool made for it (if any) is reversed with it. */
+export function planSpendRemoval(f: Funding, s: FundingSpend): SpendPlan {
+  const payback = spendReimbursement(f, s.key);
+  let funding: Funding = {
+    ...f,
+    spent: Math.max(0, round(f.spent - s.amount)),
+    spendTxIds: f.spendTxIds.filter((id) => !s.txIds.includes(id)),
+    reimbursements: (f.reimbursements ?? []).filter((r) => r !== payback),
+  };
+  if (f.autoSplit) funding = moveSpendShares(funding, { key: s.key, others: round(s.amount - s.myShare), mine: s.myShare }, null);
+  return { funding, addTxs: [], removeTxIds: payback && !payback.noTransfer ? [...s.txIds, payback.id] : s.txIds };
 }

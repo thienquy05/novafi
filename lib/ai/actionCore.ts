@@ -1,15 +1,22 @@
 import { roundCents } from '@/lib/calculations';
+import { generateId } from '@/lib/utils';
+import type { UndoSource } from '@/lib/ai/history';
 import { fold, nameMatches, type ToolEnv } from '@/lib/ai/tools';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
-import type { Account, Language } from '@/types';
+import type { Account, Contact, Funding, FundingParticipant, Language } from '@/types';
 
 // Shared pieces of Nova's action planners (lib/ai/actions.ts for money movements
 // and group tabs, lib/ai/actions-records.ts for bills, budgets, goals, accounts…).
 
-export type ActionEnv = ToolEnv & { lang: Language };
+export type ActionEnv = ToolEnv & {
+  lang: Language;
+  /** Saved Nova actions + the current rows they touched; loaded only when undo_action is called. */
+  undo?: UndoSource;
+};
 export type ActionPath =
   | '/api/transactions' | '/api/funding' | '/api/loans' | '/api/splits' | '/api/settle' | '/api/bills' | '/api/budgets'
-  | '/api/goals' | '/api/accounts' | '/api/contacts' | '/api/subscriptions' | '/api/paychecks' | '/api/categories';
+  | '/api/goals' | '/api/accounts' | '/api/contacts' | '/api/subscriptions' | '/api/paychecks' | '/api/categories'
+  | '/api/recategorize' | '/api/undo';
 export type ActionRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: ActionPath; body: unknown };
 /** `requests` run in order through the write routes; `request` is the first one (most plans have exactly one). */
 export type ActionPlan = { tool: string; title: string; lines: string[]; risky: boolean; request: ActionRequest; requests: ActionRequest[]; fp: string };
@@ -69,11 +76,16 @@ export function accountOf(c: Ctx, query: unknown, what = 'account'): Account {
   return byId ?? pickByName(usable, (a) => a.name, q, what, c.flags);
 }
 
-export function categoryOf(env: ActionEnv, type: 'expense' | 'income', query: unknown): string {
+/** Categories the user can pick right now (archived ones left out). */
+export function categoriesOf(env: ActionEnv, type: 'expense' | 'income'): string[] {
   const s = env.data.settings;
-  const list = type === 'expense'
+  return type === 'expense'
     ? [...EXPENSE_CATEGORIES, ...(s.customExpenseCategories ?? [])].filter((c) => !(s.hiddenExpenseCategories ?? []).includes(c))
     : [...INCOME_CATEGORIES, ...(s.customIncomeCategories ?? [])].filter((c) => !(s.hiddenIncomeCategories ?? []).includes(c));
+}
+
+export function categoryOf(env: ActionEnv, type: 'expense' | 'income', query: unknown): string {
+  const list = categoriesOf(env, type);
   const q = str(query, 60);
   if (!q) return type === 'expense' ? 'Other' : 'Other Income';
   const hit = list.find((c) => fold(c) === fold(q));
@@ -84,3 +96,71 @@ export function categoryOf(env: ActionEnv, type: 'expense' | 'income', query: un
 /** What a planner returns: one `request`, or several `requests` that run in order. */
 export type Draft = { title: string; lines: string[]; risky: boolean; guard?: unknown } & ({ request: ActionRequest; requests?: undefined } | { requests: ActionRequest[]; request?: undefined });
 export type Ctx = { env: ActionEnv; flags: Flags; tr: (k: string, p?: Record<string, string | number>) => string; money: (n: number) => string; acct: (id: string) => string };
+
+// ── Shared by the planners ────────────────────────────────────────────────────
+
+export const send = (method: ActionRequest['method'], path: ActionPath, body: unknown): ActionRequest => ({ method, path, body });
+export const post = (path: ActionPath, body: unknown) => send('POST', path, body);
+export const has = (v: unknown) => v != null && v !== '';
+
+/** A number that may be 0 (and negative when `min` allows), e.g. a balance. */
+export function numOf(v: unknown, field: string, min = 0): number {
+  const n = roundCents(Number(v));
+  if (!Number.isFinite(n) || n < min || Math.abs(n) > 100_000_000) throw new PlanError(`${field} is not a valid amount`);
+  return n;
+}
+
+export function dayOf(v: unknown, field: string): string {
+  const s = str(v, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw new PlanError(`${field} must be YYYY-MM-DD`);
+  return s;
+}
+
+export function needRead(c: Ctx, ...names: string[]) {
+  const down = names.filter((n) => c.env.unavailable?.includes(n));
+  if (down.length) throw new PlanError(`${down.join(', ')} could not be read right now; try again`);
+}
+
+/** A person from the people list; an unknown name is only added when the caller allows it. */
+export function personOf(c: Ctx, query: unknown, createIfMissing: boolean): { contact: Contact; create?: ActionRequest } {
+  needRead(c, 'contacts');
+  const q = str(query, 60);
+  const names = c.env.contacts.map((x) => x.name).slice(0, 40);
+  if (!q) throw new PlanError('person is required', names);
+  const exact = c.env.contacts.filter((x) => fold(x.name) === fold(q));
+  if (exact.length === 1) return { contact: exact[0] };
+  const loose = exact.length ? exact : c.env.contacts.filter((x) => nameMatches(x.name, q));
+  if (loose.length === 1) {
+    c.flags.loose = true;
+    return { contact: loose[0] };
+  }
+  if (loose.length > 1) throw new PlanError(`person "${q}" is ambiguous`, loose.map((x) => x.name));
+  if (!createIfMissing) throw new PlanError(`"${q}" is not in the user's people list; ask the user whether to add them as a new person`, names);
+  const contact: Contact = { id: generateId(), name: q, createdAt: new Date().toISOString() };
+  return { contact, create: post('/api/contacts', contact) };
+}
+
+export function tabOf(c: Ctx, query: unknown): Funding {
+  const { env } = c;
+  needRead(c, 'group tabs');
+  const q = str(query);
+  const byId = env.fundings.find((f) => f.id === q);
+  if (byId) return byId;
+  // An exact name wins anywhere (archived too); a loose match only among open tabs, then all.
+  const exact = env.fundings.filter((f) => fold(f.description) === fold(q));
+  if (exact.length === 1) return exact[0];
+  const open = env.fundings.filter((f) => !f.closed);
+  try {
+    return pickByName(open.length ? open : env.fundings, (f) => f.description, q, 'group tab', c.flags);
+  } catch (e) {
+    if (open.length === env.fundings.length) throw e;
+    return pickByName(env.fundings, (f) => f.description, q, 'group tab', c.flags);
+  }
+}
+
+/** Only the literal "me" means the user — Vietnamese pronouns like Minh / Anh / Em are also common names. */
+export const isMeWord = (s: string) => fold(s) === 'me';
+
+export function personIn(c: Ctx, f: Funding, query: unknown): FundingParticipant {
+  return pickByName(f.participants.filter((p) => !p.isMe), (p) => p.name, str(query, 60), 'person in this tab', c.flags);
+}

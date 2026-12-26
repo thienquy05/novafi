@@ -4,18 +4,19 @@ import { t } from '@/lib/i18n';
 import { roundCents } from '@/lib/calculations';
 import { formatCurrency, generateId } from '@/lib/utils';
 import {
-  repaymentBelongsTo, buildRefundTx, buildRepayTx, buildSpendTxs, defaultMyShare, groupFundingSpends, isRealPool, markReimbursed, needsReimbursement,
-  participantOverpaid, participantOwed, participantRepaid, planVirtualPoolEdit, resplitOpenTab,
-  shiftAutoSplit, splitCents,
+  repaymentBelongsTo, buildRefundTx, buildRepayTx, defaultMyShare, groupFundingSpends, isRealPool, markReimbursed, needsReimbursement,
+  participantOverpaid, participantOwed, participantRepaid, planSpendAdd, planVirtualPoolEdit, resplitOpenTab, splitCents,
 } from '@/lib/funding';
 import { buildLoanTx } from '@/lib/loans';
 import { buildSplitTx, splitRemaining } from '@/lib/splits';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import {
-  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, pickByName, str, ymd,
+  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, needRead, personIn, pickByName, str, tabOf, ymd,
   type ActionEnv, type ActionRequest, type Ctx, type Draft, type PlanResult,
 } from '@/lib/ai/actionCore';
 import { RECORD_PLANNERS, RECORD_TOOLS } from '@/lib/ai/actions-records';
+import { EDIT_PLANNERS, EDIT_TOOLS, SHARES, sharesOf } from '@/lib/ai/actions-edits';
+import { OWNED_CATEGORIES, buildLinks, type RowLink } from '@/lib/ai/links';
 
 export type { ActionEnv, ActionPath, ActionPlan, ActionRequest, PlanResult } from '@/lib/ai/actionCore';
 import { NOTE_MARK } from '@/lib/ai/shared';
@@ -23,7 +24,8 @@ import type { Funding, FundingParticipant, Loan, Split, Transaction } from '@/ty
 
 // Nova's WRITE actions: transactions, transfers, group tabs and loan/split
 // paybacks here; bills, budgets, goals, accounts, paychecks, subscriptions,
-// people and bulk paybacks in lib/ai/actions-records.ts. Nova never writes directly: a tool call only PLANS. planAction()
+// people and bulk paybacks in lib/ai/actions-records.ts; bulk category changes,
+// group spendings, splits, tab settings and undo in lib/ai/actions-edits.ts. Nova never writes directly: a tool call only PLANS. planAction()
 // validates the input against the user's data and returns a preview (title +
 // lines) and the exact request one of the existing write routes would get from
 // the manual UI — so balances, linked records and caches follow the same code
@@ -32,9 +34,6 @@ import type { Funding, FundingParticipant, Loan, Split, Transaction } from '@/ty
 // the fingerprint changed ("what you saw is what runs"). EVERY plan waits for the
 // user's OK — the Confirm button on its card, or a typed "yes" to the reply that
 // proposed it — and cards run one after another, never in parallel.
-
-
-
 
 export const ACTION_TOOLS = [
   {
@@ -73,7 +72,7 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'edit_transaction',
-    description: 'Change one existing transaction by its id (from find_transactions). Only the given fields change.',
+    description: 'Change one existing transaction by its id (from find_transactions, rows whose editWith is edit_transaction). Only the given fields change. For the category of several rows use bulk_edit_category once.',
     input_schema: {
       type: 'object',
       properties: {
@@ -95,7 +94,7 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'group_tab_spend',
-    description: 'Log a bill paid for a group tab. Open tabs split it: your share defaults to amount ÷ everyone, the rest is added to what each other person owes. Always waits for OK.',
+    description: 'Log a bill paid for a group tab. Open tabs split it: your share defaults to amount ÷ everyone, the rest is added to what each other person owes; give shares when people pay different amounts. Always waits for OK.',
     input_schema: {
       type: 'object',
       properties: {
@@ -104,7 +103,8 @@ export const ACTION_TOOLS = [
         description: { type: 'string' },
         account: ACCOUNT('Account or card it was paid with (real pools default to the pool account)'),
         my_share: { type: 'number', description: 'The user\'s own part; default equal share (open tab) or 0 (other tabs).' },
-        category: { type: 'string' },
+        shares: SHARES,
+        category: { type: 'string', description: 'Default: the tab\'s default category, else Other.' },
         date: DATE,
       },
       required: ['tab', 'amount'],
@@ -182,6 +182,7 @@ export const ACTION_TOOLS = [
       required: ['person', 'amount'],
     },
   },
+  ...EDIT_TOOLS,
   ...RECORD_TOOLS,
 ] satisfies Anthropic.Beta.BetaTool[];
 
@@ -191,35 +192,12 @@ export const isActionTool = (name: unknown): name is string => typeof name === '
 // ── Input helpers ─────────────────────────────────────────────────────────────
 
 
-function tabOf(c: Ctx, query: unknown): Funding {
-  const { env } = c;
-  if (env.unavailable?.includes('group tabs')) throw new PlanError('group tabs could not be read right now; try again');
-  const q = str(query);
-  // An exact name wins anywhere (archived too); a loose match only among open tabs, then all.
-  const exact = env.fundings.filter((f) => fold(f.description) === fold(q));
-  if (exact.length === 1) return exact[0];
-  const open = env.fundings.filter((f) => !f.closed);
-  try {
-    return pickByName(open.length ? open : env.fundings, (f) => f.description, q, 'group tab', c.flags);
-  } catch (e) {
-    if (open.length === env.fundings.length) throw e;
-    return pickByName(env.fundings, (f) => f.description, q, 'group tab', c.flags);
-  }
-}
-
-/** Only the literal "me" means the user — Vietnamese pronouns like Minh / Anh / Em are also common names. */
-const isMeWord = (s: string) => fold(s) === 'me';
-
-function personIn(c: Ctx, f: Funding, query: unknown): FundingParticipant {
-  return pickByName(f.participants.filter((p) => !p.isMe), (p) => p.name, str(query, 60), 'person in this tab', c.flags);
-}
-
 // ── Fingerprint ───────────────────────────────────────────────────────────────
 // The plan's request with freshly generated ids / timestamps normalised away, so
 // planning the same thing twice over the same data gives the same fingerprint and
 // any change to the data in between gives a different one.
 
-const GEN_ID = /^\d{13}_[a-z0-9]{1,9}$/;
+const GEN_ID = /^(oneoff:)?\d{13}_[a-z0-9]{1,9}$/; // "oneoff:" = a new split group
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
 
 function knownStrings(env: ActionEnv): Set<string> {
@@ -285,25 +263,27 @@ function transferMoney(c: Ctx, i: Record<string, unknown>): Draft {
   };
 }
 
-const OWNED_CATEGORIES = new Set(['Funding', 'FundingRepay', 'FundingReimburse', 'Loan', 'Split']);
-
-/** What record owns a ledger row (group tab spend/payback, loan, split, incl. a split's my-share expense), if any. */
-function ownerOf(env: ActionEnv, id: string): string | null {
-  for (const f of env.fundings) {
-    const ids = [f.contributionTxId, ...f.spendTxIds, ...f.repayments.map((r) => r.id), ...(f.contributions ?? []).map((x) => x.id), ...(f.reimbursements ?? []).map((r) => r.id)];
-    if (ids.includes(id)) return `group tab "${f.description}"`;
+/** What owns a row, and the action that changes it instead. */
+function ownerHint(link: RowLink): string {
+  switch (link.kind) {
+    case 'tab_spend': return `is a spending of the group tab "${link.tab.description}"; use edit_group_spending or delete_group_spending with this id`;
+    case 'tab_cash': return `is a payback, contribution or reimbursement of the group tab "${link.tab.description}"; change it on the Funding page`;
+    case 'loan': return `belongs to a loan with ${link.loan.contactName}; change it from that loan (record_payback, delete_record owed_item, or the Transactions page)`;
+    case 'split': return link.role === 'payback'
+      ? `is a payback of a split with ${link.split.contactName}; change it on the Transactions page`
+      : `is part of a split with ${link.split.contactName}; use edit_split with this id`;
   }
-  for (const l of env.loans) if (l.principalTxId === id || l.repaymentTxIds.includes(id)) return `a loan with ${l.contactName}`;
-  for (const x of env.splits) if ([x.frontedTxId, x.settleTxId, x.myShareTxId, ...x.repaymentTxIds].includes(id)) return `a split with ${x.contactName}`;
-  return null;
 }
 
 /** A plain ledger row Nova may edit/delete. Rows owned by a group tab, loan or split are changed through that record instead, so it never drifts. */
 function txById(c: Ctx, id: unknown): Transaction {
+  // Without these the owner of a row can't be known.
+  needRead(c, 'group tabs', 'loans', 'splits');
   const tx = c.env.data.transactions.find((x) => x.id === str(id, 60));
   if (!tx) throw new PlanError('no transaction with that id; look it up with find_transactions first');
-  const owner = ownerOf(c.env, tx.id) ?? (OWNED_CATEGORIES.has(tx.category) ? 'a group tab, loan or split' : null);
-  if (owner) throw new PlanError(`this row belongs to ${owner}; change it from that record (the group tab actions, or the Funding / Transactions page) so it stays in sync`);
+  const link = buildLinks(c.env).get(tx.id);
+  if (link) throw new PlanError(`this row ${ownerHint(link)}`);
+  if (OWNED_CATEGORIES.has(tx.category)) throw new PlanError('this row belongs to a group tab, loan or split that no longer exists; change it on the Transactions page');
   return tx;
 }
 
@@ -344,20 +324,19 @@ function tabSpend(c: Ctx, i: Record<string, unknown>): Draft {
     ? (real && f.poolAccountId ? c.env.data.accounts.find((a) => a.id === f.poolAccountId) : undefined)
     : accountOf(c, i.account);
   if (!account) throw new PlanError('which account or card was it paid with?', c.env.data.accounts.filter((a) => a.type !== 'pool').map((a) => a.name));
-  const mine = i.my_share != null ? roundCents(Number(i.my_share)) : f.autoSplit ? defaultMyShare(f, amount) : 0;
-  if (!Number.isFinite(mine) || mine < 0 || mine > amount) throw new PlanError('my_share must be between 0 and the amount');
+  const { mine, otherShares } = sharesOf(c, f, amount, i) ?? { mine: f.autoSplit ? defaultMyShare(f, amount) : 0, otherShares: undefined };
   const date = dateOf(i.date, c.env);
   const description = str(i.description, 100) || c.tr('funding.spendDefault', { desc: f.description });
-  const category = categoryOf(c.env, 'expense', i.category);
-  const txs = buildSpendTxs(account.id, amount, mine, description, date, category);
-  let funding: Funding = { ...f, spent: roundCents(f.spent + amount), spendTxIds: [...f.spendTxIds, ...txs.map((x) => x.id)] };
+  const category = has(i.category) || !f.defaultCategory ? categoryOf(c.env, 'expense', i.category) : f.defaultCategory;
+  const { funding, addTxs, removeTxIds } = planSpendAdd(f, { amount, mine, account: account.id, description, date, category, otherShares });
   const lines = [c.tr('nova.lineSpend', { amount: c.money(amount), desc: description, account: account.name, date, mine: c.money(mine) })];
+  if (mine > 0) lines.push(c.tr('nova.lineKV', { field: c.tr('nova.field.category'), value: category }));
   if (f.autoSplit) {
-    funding = shiftAutoSplit(funding, amount - mine, mine);
-    const others = f.participants.filter((p) => !p.isMe).length;
-    if (others > 0) lines.push(c.tr('nova.lineSpendEach', { n: others, each: c.money(splitCents(amount - mine, others)[0] ?? 0) }));
+    const others = f.participants.filter((p) => !p.isMe);
+    if (otherShares) others.forEach((p, n) => lines.push(c.tr('nova.lineOwesMore', { name: p.name, amount: c.money(otherShares[n]) })));
+    else if (others.length) lines.push(c.tr('nova.lineSpendEach', { n: others.length, each: c.money(splitCents(amount - mine, others.length)[0] ?? 0) }));
   }
-  return { title: c.tr('nova.titleTabSpend', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs: txs, removeTxIds: [] } } };
+  return { title: c.tr('nova.titleTabSpend', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds } } };
 }
 
 function tabPayback(c: Ctx, i: Record<string, unknown>): Draft {
@@ -613,6 +592,7 @@ const PLANNERS: Record<string, (c: Ctx, i: Record<string, unknown>) => Draft> = 
   group_tab_people: tabPeople,
   group_tab_archive: tabArchive,
   record_payback: recordPayback,
+  ...EDIT_PLANNERS,
   ...RECORD_PLANNERS,
 };
 

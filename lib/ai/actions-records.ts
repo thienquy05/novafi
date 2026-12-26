@@ -8,7 +8,7 @@ import { buildSplitTx, newOneOffGroupId, resolveSplit, splitRemaining } from '@/
 import { formatCurrency, generateId } from '@/lib/utils';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import {
-  ACCOUNT, DATE, PlanError, accountOf, amountOf, categoryOf, dateOf, pickByName, str, ymd,
+  ACCOUNT, DATE, PlanError, accountOf, amountOf, categoryOf, dateOf, dayOf, has, needRead, numOf, personOf, pickByName, post, send, str, ymd,
   type ActionPath, type ActionRequest, type Ctx, type Draft,
 } from '@/lib/ai/actionCore';
 import type { Account, Bill, Budget, Contact, Goal, Loan, PaycheckEntry, Split, TrackedSubscription, Transaction } from '@/types';
@@ -80,7 +80,7 @@ export const RECORD_TOOLS = [
   },
   {
     name: 'save_bill',
-    description: 'Create a recurring/one-time bill, or change an existing one (only the given fields change). People sharing a bill are edited on the Bills page.',
+    description: 'Create a recurring/one-time bill, or change an existing one (only the given fields change). Who shares it is changed with edit_bill_people.',
     input_schema: {
       type: 'object',
       properties: {
@@ -216,27 +216,10 @@ export const RECORD_TOOLS = [
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const send = (method: ActionRequest['method'], path: ActionPath, body: unknown): ActionRequest => ({ method, path, body });
-const post = (path: ActionPath, body: unknown) => send('POST', path, body);
-const has = (v: unknown) => v != null && v !== '';
-
-/** A number that may be 0 (and negative when `min` allows), e.g. a balance. */
-function numOf(v: unknown, field: string, min = 0): number {
-  const n = roundCents(Number(v));
-  if (!Number.isFinite(n) || n < min || Math.abs(n) > 100_000_000) throw new PlanError(`${field} is not a valid amount`);
-  return n;
-}
-
 function oneOf<T extends string>(v: unknown, list: readonly T[], field: string): T {
   const hit = list.find((x) => x === v);
   if (!hit) throw new PlanError(`${field} must be one of: ${list.join(', ')}`);
   return hit;
-}
-
-function dayOf(v: unknown, field: string): string {
-  const s = str(v, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw new PlanError(`${field} must be YYYY-MM-DD`);
-  return s;
 }
 
 /** An existing record by id, exact name, or a unique name start (which then waits for OK like any loose match). */
@@ -259,30 +242,6 @@ function saveLines(c: Ctx, before: View | null, after: View): string[] {
 
 const saveTitle = (c: Ctx, kind: string, isNew: boolean, name: string) =>
   c.tr(isNew ? 'nova.titleCreate' : 'nova.titleUpdate', { what: c.tr(`nova.kind.${kind}`), name });
-
-function needRead(c: Ctx, ...names: string[]) {
-  const down = names.filter((n) => c.env.unavailable?.includes(n));
-  if (down.length) throw new PlanError(`${down.join(', ')} could not be read right now; try again`);
-}
-
-/** A person from the people list; an unknown name is only added when the caller allows it. */
-function personOf(c: Ctx, query: unknown, createIfMissing: boolean): { contact: Contact; create?: ActionRequest } {
-  needRead(c, 'contacts');
-  const q = str(query, 60);
-  const names = c.env.contacts.map((x) => x.name).slice(0, 40);
-  if (!q) throw new PlanError('person is required', names);
-  const exact = c.env.contacts.filter((x) => fold(x.name) === fold(q));
-  if (exact.length === 1) return { contact: exact[0] };
-  const loose = exact.length ? exact : c.env.contacts.filter((x) => nameMatches(x.name, q));
-  if (loose.length === 1) {
-    c.flags.loose = true;
-    return { contact: loose[0] };
-  }
-  if (loose.length > 1) throw new PlanError(`person "${q}" is ambiguous`, loose.map((x) => x.name));
-  if (!createIfMissing) throw new PlanError(`"${q}" is not in the user's people list; ask the user whether to add them as a new person`, names);
-  const contact: Contact = { id: generateId(), name: q, createdAt: new Date().toISOString() };
-  return { contact, create: post('/api/contacts', contact) };
-}
 
 function nextDueAfter(due: string, frequency: Bill['frequency']): string {
   const [y, m, d] = due.split('-').map(Number);
@@ -442,7 +401,7 @@ function splitExpense(c: Ctx, i: Record<string, unknown>): Draft {
 
 // ── Bills ─────────────────────────────────────────────────────────────────────
 
-const billOf = (c: Ctx, query: unknown) => findOne(c, c.env.data.bills, (b) => b.name, query, 'bill');
+export const billOf = (c: Ctx, query: unknown) => findOne(c, c.env.data.bills, (b) => b.name, query, 'bill');
 
 function saveBill(c: Ctx, i: Record<string, unknown>): Draft {
   const existing = has(i.bill) ? billOf(c, i.bill) : null;
@@ -462,7 +421,7 @@ function saveBill(c: Ctx, i: Record<string, unknown>): Draft {
   if (!next.name) throw new PlanError('name is required');
   if (!(next.amount > 0)) throw new PlanError('amount is required');
   if (!existing && c.env.data.bills.some((b) => fold(b.name) === fold(next.name))) throw new PlanError(`a bill named "${next.name}" already exists; pass bill to change it`);
-  if (next.amount < billOthersShare(next) - 0.005) throw new PlanError('the amount is less than what the other people on this bill owe; change their shares on the Bills page first');
+  if (next.amount < billOthersShare(next) - 0.005) throw new PlanError('the amount is less than what the other people on this bill owe; change their shares with edit_bill_people first');
   return { title: saveTitle(c, 'bill', !existing, next.name), lines: saveLines(c, existing ? view(existing) : null, view(next)), risky: false, request: post('/api/bills', next) };
 }
 
@@ -704,7 +663,7 @@ function deleteRecord(c: Ctx, i: Record<string, unknown>): Draft {
   const d = c.env.data;
   const done = (path: ActionPath, what: string, record: { id: string }, name: string, lines: string[]): Draft => ({
     title: c.tr('nova.titleRemove', { what: c.tr(`nova.kind.${what}`), name }),
-    lines: [...lines, c.tr('nova.lineNoUndo')],
+    lines,
     risky: true,
     request: send('DELETE', path, { id: record.id }),
     guard: record, // the card is refused if the record changed since it was shown
