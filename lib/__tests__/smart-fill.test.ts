@@ -150,14 +150,18 @@ describe('Smart Fill — Vietnamese and several items', () => {
 
   it('refuses a card whose tab changed, and matching it again without the AI makes it savable', async () => {
     const spend = (description: string, amount: string) => ({ kind: 'tab_spend', amount, description, tab: 'New York', account: 'chase', category: 'Food' });
-    const [a, b] = await fill('taxi 30 and lunch 60 New York with chase', spend('taxi', '30'), spend('lunch', '60'));
+    const [a, b, late] = await fill('taxi 30, lunch 60 and tea 40 New York with chase', spend('taxi', '30'), spend('lunch', '60'), spend('tea', '40'));
     expect(await save(a)).toBe(200);
-    expect(await save(b)).toBe(409);
+    expect(await save(b)).toBe(200); // another spending on the tab doesn't outdate this one
+    expect((await m.sheets.getFundings('mock', SID))[0].participants.map((p) => p.contributed)).toEqual([30, 30, 30]);
+    const [tab] = await m.sheets.getFundings('mock', SID);
+    await m.sheets.upsertFunding('mock', SID, { ...tab, participants: [...tab.participants, { id: 'new', name: 'Hoa', contributed: 0, isMe: false }] });
+    expect(await save(late)).toBe(409); // someone joined: the card's shares are wrong now
     ai.create.mockClear();
-    const [again] = ((await (await call({ drafts: [b.draft] })).json()) as FillResponse).items;
+    const [again] = ((await (await call({ drafts: [late.draft] })).json()) as FillResponse).items;
     expect(ai.create).not.toHaveBeenCalled();
     expect(await save(again)).toBe(200);
-    expect((await m.sheets.getFundings('mock', SID))[0].participants.map((p) => p.contributed)).toEqual([30, 30, 30]);
+    expect((await m.sheets.getFundings('mock', SID))[0].participants.map((p) => p.contributed)).toEqual([40, 40, 40, 10]);
   });
 });
 

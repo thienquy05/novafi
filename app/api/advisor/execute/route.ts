@@ -24,8 +24,8 @@ import type { RawTabs } from '@/lib/ai/history';
 // Confirm button, or a typed yes to the reply that proposed it — or at once for a
 // single clear everyday entry (lib/ai/autoSave.ts), which the user can undo. The client sends back only the tool name,
 // its input and the fingerprint it was shown; the plan is rebuilt here from fresh
-// data and refused with 409 if anything it would write differs from what the card
-// showed. The write itself goes through the SAME route handler the manual UI uses
+// data and refused with 409 if what it would change differs from what the card showed
+// (another card saved on the same group tab in between is fine). The write itself goes through the SAME route handler the manual UI uses
 // (balances, linked records, cache invalidation), and withSession stamps the
 // write-version cookie so every page refetches. A plan with several requests runs
 // them in order and stops at the first failure; the whole action holds the user's

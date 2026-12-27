@@ -177,6 +177,21 @@ describe('Nova chat — one clear entry', () => {
     expect(cards.every((x) => x.needsConfirm)).toBe(true);
   });
 
+  it('starts a new paragraph for what it says after a lookup, and only then', async () => {
+    const says = [['Checking ', 'first.'], [], ["Kyle's payback", ' is here.']];
+    let n = 0;
+    ai.stream.mockImplementation(() => {
+      const text = says[n++];
+      const more = n < says.length;
+      return {
+        aborted: false, abort() {},
+        async *[Symbol.asyncIterator]() { for (const x of text) yield { type: 'content_block_delta', delta: { type: 'text_delta', text: x } }; },
+        finalMessage: async () => ({ stop_reason: more ? 'tool_use' : 'end_turn', content: more ? [{ type: 'tool_use', id: `t${n}`, name: 'accounts_and_tabs', input: {} }] : [] }),
+      };
+    });
+    expect(await (await post(m.chat, { messages: [user('retry it')] })).text()).toBe("Checking first.\n\nKyle's payback is here.");
+  });
+
   it('saves at most one by itself, also over several rounds', async () => {
     expect((await chat([user('coffee 5 chase')], [add()], [add({ description: 'Coffee' })])).map((x) => x.needsConfirm)).toEqual([false, true]);
   });

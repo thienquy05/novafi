@@ -219,6 +219,43 @@ function knownStrings(env: ActionEnv): Set<string> {
   return s;
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * What a write changes, leaving out everything that stays the same. Numbers become the
+ * amount they move by, list items are matched by id, and a changed record keeps its id.
+ * A missing list or record counts as an empty one. undefined = no change.
+ */
+export function changesOnly(before: unknown, after: unknown): unknown {
+  if (JSON.stringify(before) === JSON.stringify(after)) return undefined;
+  if (before === undefined && after && typeof after === 'object') return changesOnly(Array.isArray(after) ? [] : {}, after);
+  if (after === undefined && before && typeof before === 'object') return changesOnly(before, Array.isArray(before) ? [] : {});
+  if (typeof before === 'number' && typeof after === 'number') return { by: roundCents(after - before) };
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const keyOf = (x: unknown) => (isRecord(x) ? String(x.id || x.name || JSON.stringify(x)) : JSON.stringify(x));
+    const old = new Map(before.map((x) => [keyOf(x), x]));
+    const next = new Map(after.map((x) => [keyOf(x), x]));
+    if (old.size !== before.length || next.size !== after.length) return { from: before, to: after }; // can't be told apart
+    return {
+      added: after.filter((x) => !old.has(keyOf(x))),
+      removed: before.filter((x) => !next.has(keyOf(x))),
+      edited: [...next].flatMap(([k, x]) => {
+        const diff = old.has(k) ? changesOnly(old.get(k), x) : undefined;
+        return diff === undefined ? [] : [[k, diff]];
+      }),
+    };
+  }
+  if (isRecord(before) && isRecord(after)) {
+    const diffs = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort().flatMap((k) => {
+      const diff = changesOnly(before[k], after[k]);
+      return diff === undefined ? [] : [[k, diff] as const];
+    });
+    if (!diffs.length) return undefined;
+    return { ...(before.id === after.id && after.id ? { id: after.id } : {}), changes: Object.fromEntries(diffs) };
+  }
+  return { from: before, to: after };
+}
+
 /** `guard` = extra current data the request doesn't carry (e.g. the row a delete removes), so a change to it also changes the fingerprint. */
 export function fingerprint(tool: string, request: ActionRequest | ActionRequest[], known: Set<string>, guard?: unknown): string {
   const isNew = (x: string) => !known.has(x) && (GEN_ID.test(x) || ISO.test(x));
@@ -342,7 +379,13 @@ function tabSpend(c: Ctx, i: Record<string, unknown>): Draft {
     if (otherShares) others.forEach((p, n) => lines.push(c.tr('nova.lineOwesMore', { name: p.name, amount: c.money(otherShares[n]) })));
     else if (others.length) lines.push(c.tr('nova.lineSpendEach', { n: others.length, each: c.money(splitCents(amount - mine, others.length)[0] ?? 0) }));
   }
-  return { title: c.tr('nova.titleTabSpend', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds } } };
+  // The same spending already in the tab means this card was saved before: confirming it again is refused.
+  const same = groupFundingSpends(f.spendTxIds, c.env.data.transactions)
+    .filter((s) => s.amount === amount && s.description === description && s.date === date && s.chargedAccount === account.id).length;
+  return {
+    title: c.tr('nova.titleTabSpend', { tab: f.description }), lines, risky: true,
+    request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds } }, base: { funding: f }, guard: { same },
+  };
 }
 
 function tabPayback(c: Ctx, i: Record<string, unknown>): Draft {
@@ -360,7 +403,11 @@ function tabPayback(c: Ctx, i: Record<string, unknown>): Draft {
   if (left > 0) lines.push(c.tr('nova.lineStillOwes', { name: p.name, amount: c.money(left) }));
   else if (left < 0) lines.push(c.tr('nova.lineOverpay', { name: p.name, amount: c.money(-left) }));
   else lines.push(c.tr('nova.lineSettled', { name: p.name }));
-  return { title: c.tr('nova.titleTabPayback', { tab: f.description }), lines, risky: left < 0, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs: [tx], removeTxIds: [] } } };
+  return {
+    title: c.tr('nova.titleTabPayback', { tab: f.description }), lines, risky: left < 0, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs: [tx], removeTxIds: [] } },
+    // Other people's paybacks don't matter; anything that moves what THIS person owes does.
+    base: { funding: f }, guard: { balance: roundCents((p.contributed || 0) - participantRepaid(f.repayments, p)) },
+  };
 }
 
 function tabRefund(c: Ctx, i: Record<string, unknown>): Draft {
@@ -377,7 +424,7 @@ function tabRefund(c: Ctx, i: Record<string, unknown>): Draft {
   const funding: Funding = { ...f, repayments: [...f.repayments, { ...repayment, participantId: p.id }] };
   const lines = [c.tr('nova.lineRefund', { amount: c.money(amount), name: p.name, account: account.name, date })];
   if (amount < over) lines.push(c.tr('nova.lineRefundLeft', { amount: c.money(roundCents(over - amount)) }));
-  return { title: c.tr('nova.titleTabRefund', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs: [tx], removeTxIds: [] } } };
+  return { title: c.tr('nova.titleTabRefund', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs: [tx], removeTxIds: [] } }, base: { funding: f }, guard: { over } };
 }
 
 function tabPeople(c: Ctx, i: Record<string, unknown>): Draft {
@@ -517,7 +564,7 @@ function tabReimburse(c: Ctx, i: Record<string, unknown>): Draft {
     lines.push(c.tr('nova.lineReimburseMark', { n: marked.length, amount: c.money(roundCents(marked.reduce((sum, s) => sum + s.amount, 0))) }));
   }
   lines.push(c.tr('nova.lineDate', { date }));
-  return { title: c.tr('nova.titleTabReimburse', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds: [] } } };
+  return { title: c.tr('nova.titleTabReimburse', { tab: f.description }), lines, risky: true, request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds: [] } }, base: { funding: f }, guard: marked };
 }
 
 function tabArchive(c: Ctx, i: Record<string, unknown>): Draft {
@@ -529,6 +576,7 @@ function tabArchive(c: Ctx, i: Record<string, unknown>): Draft {
     lines: [c.tr('nova.lineNoMoney')],
     risky: false,
     request: { method: 'POST', path: '/api/funding', body: { funding: { ...f, closed }, addTxs: [], removeTxIds: [] } },
+    base: { funding: f },
   };
 }
 
@@ -616,7 +664,9 @@ export function planAction(tool: string, input: unknown, env: ActionEnv): PlanRe
     const requests = d.requests ?? [d.request];
     if (!requests.length || requests.length > MAX_REQUESTS) throw new PlanError('that is too much for one action; split it into smaller ones');
     // One request keeps its plain fingerprint; several are fingerprinted together, in order.
-    const fp = fingerprint(tool, requests.length === 1 ? requests[0] : requests, knownStrings(env), d.guard);
+    const one = requests.length === 1 ? requests[0] : null;
+    const subject = one && d.base !== undefined ? { ...one, body: changesOnly(d.base, one.body) } : one ?? requests;
+    const fp = fingerprint(tool, subject, knownStrings(env), d.guard);
     return { ok: true, plan: { title: d.title, lines: d.lines, risky: d.risky || ctx.flags.loose, loose: ctx.flags.loose, request: requests[0], requests, tool, fp } };
   } catch (e) {
     if (e instanceof PlanError) return { ok: false, error: e.message, ...(e.options?.length ? { options: e.options } : {}), ...(e.problem ? { problem: e.problem } : {}) };
