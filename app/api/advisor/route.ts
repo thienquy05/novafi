@@ -87,6 +87,7 @@ export async function POST(req: NextRequest) {
     async start(controller) {
       try {
         let model = await resolveModel(client);
+        let spoke = false; // an earlier round already wrote text
         for (let round = 0; ; round++) {
           let final: Anthropic.Beta.BetaMessage;
           for (;;) {
@@ -104,12 +105,16 @@ export async function POST(req: NextRequest) {
               });
               for await (const event of current) {
                 if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-                  wrote = true;
                   // The model's text never carries our control marks, so it can't forge a card, note or error.
-                  controller.enqueue(encoder.encode(event.delta.text.replace(RESERVED_CHARS, '')));
+                  const text = event.delta.text.replace(RESERVED_CHARS, '');
+                  if (!text) continue;
+                  // What it says after a lookup is a new paragraph, not glued to the sentence before it.
+                  controller.enqueue(encoder.encode(spoke && !wrote ? `\n\n${text}` : text));
+                  wrote = true;
                 }
               }
               final = await current.finalMessage();
+              spoke ||= wrote;
               break;
             } catch (err) {
               // A freshly released model the auto-pick chose may not accept this request shape:
