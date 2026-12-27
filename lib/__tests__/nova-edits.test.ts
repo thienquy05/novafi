@@ -527,3 +527,93 @@ describe('find_transactions with dates, tab and pages', () => {
     expect(rows.coffee).toMatchObject({ editable: true, editWith: 'edit_transaction' });
   });
 });
+
+describe('several cards planned together, confirmed one after another', () => {
+  /** Plan every card first (one Nova reply), then confirm them in order. */
+  async function together(cards: [string, Record<string, unknown>][]) {
+    const plans: ActionPlan[] = [];
+    for (const [t, i] of cards) plans.push(await planned(t, i));
+    const statuses: number[] = [];
+    for (const [n, [t, i]] of cards.entries()) {
+      vi.setSystemTime(Date.now() + 1000);
+      statuses.push((await confirm(t, i, plans[n].fp)).status);
+    }
+    return { plans, statuses };
+  }
+  const payback = (person: string, amount: number, account = 'Checking'): [string, Record<string, unknown>] => ['group_tab_payback', { tab: 'New York', person, amount, account }];
+  const tabNow = async () => (await state()).fundings[0];
+  const owes = async (name: string) => Object.fromEntries(owed(await tabNow()))[name];
+
+  it('everyone pays back on one tab, then it is archived: all saved, nothing lost', async () => {
+    const [an, bi] = [await owes('An'), await owes('Bình')];
+    const before = await state();
+    const { statuses } = await together([payback('An', an), payback('Bình', bi), ['group_tab_archive', { tab: 'New York', archived: true }]]);
+    expect(statuses).toEqual([200, 200, 200]);
+    const after = await state();
+    expect(after.fundings[0].closed).toBe(true);
+    expect(after.fundings[0].repayments).toHaveLength(3);
+    expect(owed(after.fundings[0]).every(([, left]) => left === 0)).toBe(true);
+    expect(byId(after.accounts).chk.balance).toBe(cents(byId(before.accounts).chk.balance + an + bi));
+    expect(after.transactions).toHaveLength(before.transactions.length + 2);
+  });
+
+  it('several spendings on one tab, and deleting several, all save and the shares add up', async () => {
+    const before = await tabNow();
+    const spend = (amount: number, description: string): [string, Record<string, unknown>] => ['group_tab_spend', { tab: 'New York', amount, description, account: 'Card' }];
+    expect((await together([spend(100, 'Show'), spend(31, 'Taxi'), spend(20.01, 'Snack')])).statuses).toEqual([200, 200, 200]);
+    const mid = await state();
+    expect(mid.fundings[0].spent).toBe(cents(before.spent + 151.01));
+    expect(sum(Object.values(names(mid.fundings[0])))).toBe(mid.fundings[0].spent);
+    const ids = ['Show', 'Taxi', 'Snack'].map((d) => mid.transactions.find((x) => x.description === d)!.id);
+    expect((await together(ids.map((spending_id) => ['delete_group_spending', { spending_id }]))).statuses).toEqual([200, 200, 200]);
+    expect(names(await tabNow())).toEqual(names(before));
+  });
+
+  it('two spendings with custom shares, the first ones this tab has', async () => {
+    expect((await tabNow()).spendShares).toBeUndefined();
+    const custom = (amount: number, description: string, an: number): [string, Record<string, unknown>] => ['group_tab_spend', { tab: 'New York', amount, description, account: 'Card', shares: [{ name: 'An', amount: an }] }];
+    expect((await together([custom(100, 'Show', 50), custom(40, 'Taxi', 5)])).statuses).toEqual([200, 200]);
+    expect(Object.values((await tabNow()).spendShares!).map((x) => x.an)).toEqual([50, 5]);
+  });
+
+  it('two reimbursements from one group vault', async () => {
+    const vault: Funding = { id: 'v', description: 'Vault', account: 'sav', poolAccountId: 'sav', date: '2026-12-01', kind: 'real', totalContributed: 500, spent: 70, contributionTxId: '', spendTxIds: ['v1', 'v2'], repayments: [], closed: false, participants: [{ id: 'm', name: 'Me', contributed: 500, isMe: true }] };
+    await m.sheets.upsertFunding('mock', SID, vault);
+    await m.sheets.addTransactions('mock', SID, [['v1', 30], ['v2', 40]].map(([id, amount], n) => ({ id: String(id), date: '2026-12-02', description: String(id), amount: Number(amount), type: 'expense' as const, category: 'Food', account: 'chk', createdAt: `2026-12-02T10:00:0${n}.000Z` })));
+    const back = (id: string): [string, Record<string, unknown>] => ['group_tab_reimburse', { tab: 'Vault', spending_ids: [id], move_money: true }];
+    expect((await together([back('v1'), back('v2')])).statuses).toEqual([200, 200]);
+    expect(byId((await state()).accounts).sav.balance).toBe(830);
+  });
+
+  it('several new categories, and an account rename after money moved in it', async () => {
+    const { statuses } = await together([
+      ['save_category', { type: 'expense', name: 'Pets' }], ['save_category', { type: 'expense', name: 'Garden' }],
+      ['add_transaction', { type: 'expense', amount: 10, description: 'Lunch', account: 'Checking' }], ['save_account', { account: 'Checking', name: 'Main' }],
+    ]);
+    expect(statuses).toEqual([200, 200, 200, 200]);
+    expect((await get(m.sheets.getSettings)).customExpenseCategories).toEqual([NY, 'Pets', 'Garden']);
+    expect(byId((await state()).accounts).chk).toMatchObject({ name: 'Main', balance: 4990 });
+  });
+
+  it('still refuses a card saved twice, or one whose own numbers moved', async () => {
+    const [t, i] = payback('Bình', 50);
+    const card = await planned(t, i);
+    expect((await confirm(t, i, card.fp)).status).toBe(200);
+    expect((await confirm(t, i, card.fp)).status).toBe(409); // the same payback again
+    expect((await tabNow()).repayments).toHaveLength(2);
+
+    const spend = { tab: 'New York', amount: 60, description: 'Dinner', account: 'Card' };
+    const shown = await planned('group_tab_spend', spend);
+    const pay = await planned(...payback('An', 20));
+    expect((await confirm('group_tab_spend', spend, shown.fp)).status).toBe(200);
+    expect((await confirm('group_tab_spend', spend, shown.fp)).status).toBe(409); // the same spending again
+    expect((await confirm(...payback('An', 20), pay.fp)).status).toBe(409); // An owes more now than the card said
+  });
+
+  it('a card is only good for its own tab, person and amount', async () => {
+    await run('save_group_tab', { name: 'Tokyo', people: ['An', 'Bình'] });
+    const fps = await Promise.all([payback('An', 20), payback('An', 21), payback('Bình', 20), payback('An', 20, 'Savings')].map(async ([t, i]) => (await planned(t, i)).fp));
+    const archives = await Promise.all(['New York', 'Tokyo'].map(async (tab) => (await planned('group_tab_archive', { tab, archived: true })).fp));
+    expect(new Set([...fps, ...archives]).size).toBe(6);
+  });
+});

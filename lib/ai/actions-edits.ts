@@ -380,7 +380,7 @@ function editGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
     lines.push(c.tr(paidBackNow.noTransfer ? 'nova.lineReimburseMarkUpdated' : 'nova.lineReimburseUpdated', { amount: c.money(paidBackNow.amount), account: c.acct(paidBackNow.account) }));
   }
   const after = settle(c, f, plan.funding);
-  return { title, lines: [...lines, ...after.lines], risky: true, request: post('/api/funding', { ...plan, funding: after.funding }), guard: rows };
+  return { title, lines: [...lines, ...after.lines], risky: true, request: post('/api/funding', { ...plan, funding: after.funding }), base: { funding: f }, guard: { rows, effects: after.lines } };
 }
 
 function deleteGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
@@ -397,7 +397,7 @@ function deleteGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
   const paidBack = spendReimbursement(f, s.key);
   if (paidBack) lines.push(c.tr(paidBack.noTransfer ? 'nova.lineReimburseUnmarked' : 'nova.lineReimburseReversed', { amount: c.money(paidBack.amount), account: c.acct(paidBack.account) }));
   const after = settle(c, f, plan.funding);
-  return { title: c.tr('nova.titleDeleteSpend', { tab: f.description }), lines: [...lines, ...after.lines], risky: true, request: post('/api/funding', { ...plan, funding: after.funding }), guard: rows };
+  return { title: c.tr('nova.titleDeleteSpend', { tab: f.description }), lines: [...lines, ...after.lines], risky: true, request: post('/api/funding', { ...plan, funding: after.funding }), base: { funding: f }, guard: { rows, effects: after.lines } };
 }
 
 // ── Split expenses ────────────────────────────────────────────────────────────
@@ -502,7 +502,7 @@ function saveGroupTab(c: Ctx, i: Record<string, unknown>): Draft {
     if (funding.description !== existing.description) lines.push(change(c, 'name', existing.description, funding.description));
     if (funding.defaultCategory !== existing.defaultCategory) lines.push(change(c, 'defaultCategory', existing.defaultCategory ?? '', defaultCategory ?? ''), categoryNote);
     if (!lines.length) throw new PlanError('nothing to change');
-    return { title: c.tr('nova.titleTabEdit', { tab: existing.description }), lines, risky: false, request: post('/api/funding', { funding, addTxs: [], removeTxIds: [] }) };
+    return { title: c.tr('nova.titleTabEdit', { tab: existing.description }), lines, risky: false, request: post('/api/funding', { funding, addTxs: [], removeTxIds: [] }), base: { funding: existing } };
   }
 
   if (!name) throw new PlanError('name is required');

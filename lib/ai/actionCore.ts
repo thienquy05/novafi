@@ -101,8 +101,15 @@ export function categoryOf(env: ActionEnv, type: 'expense' | 'income', query: un
   return hit;
 }
 
-/** What a planner returns: one `request`, or several `requests` that run in order. */
-export type Draft = { title: string; lines: string[]; risky: boolean; guard?: unknown } & ({ request: ActionRequest; requests?: undefined } | { requests: ActionRequest[]; request?: undefined });
+/**
+ * What a planner returns: one `request`, or several `requests` that run in order.
+ *
+ * `base` (single request only) = the current data in the shape of the request body, for a
+ * body that carries a whole record other cards may change too (a group tab, an account).
+ * Only the difference is then fingerprinted, so saving one card doesn't outdate the next.
+ * Whatever else the card shows about the record must go in `guard`.
+ */
+export type Draft = { title: string; lines: string[]; risky: boolean; guard?: unknown; base?: unknown } & ({ request: ActionRequest; requests?: undefined } | { requests: ActionRequest[]; request?: undefined });
 export type Ctx = { env: ActionEnv; flags: Flags; tr: (k: string, p?: Record<string, string | number>) => string; money: (n: number) => string; acct: (id: string) => string };
 
 export function makeCtx(env: ActionEnv): Ctx {

@@ -560,7 +560,12 @@ function saveAccount(c: Ctx, i: Record<string, unknown>): Draft {
   if (c.env.data.accounts.some((a) => a.id !== next.id && fold(a.name) === fold(next.name))) throw new PlanError(`an account named "${next.name}" already exists; choose a different name`);
   const lines = saveLines(c, existing ? view(existing) : null, view(next));
   if (existing && next.balance !== existing.balance) lines.push(c.tr('nova.lineBalanceSet'));
-  return { title: saveTitle(c, 'account', !existing, next.name), lines, risky: !!existing && next.balance !== existing.balance, request: post('/api/accounts', next) };
+  return {
+    title: saveTitle(c, 'account', !existing, next.name), lines, risky: !!existing && next.balance !== existing.balance, request: post('/api/accounts', next),
+    // A rename or new limit doesn't depend on the balance, which any other card may move.
+    // Setting the balance is checked as the exact number the card promised.
+    ...(existing && !has(i.balance) ? { base: existing } : {}),
+  };
 }
 
 // ── Paychecks, subscriptions, people, categories ──────────────────────────────
@@ -654,6 +659,7 @@ function saveCategory(c: Ctx, i: Record<string, unknown>): Draft {
     lines,
     risky: i.remove === true,
     request: send('PUT', '/api/categories', { customExpenseCategories: custom.expense, customIncomeCategories: custom.income }),
+    base: { customExpenseCategories: s.customExpenseCategories ?? [], customIncomeCategories: s.customIncomeCategories ?? [] },
   };
 }
 
