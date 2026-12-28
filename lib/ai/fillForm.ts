@@ -5,7 +5,7 @@ import { splitCents } from '@/lib/funding';
 import type { FillNote } from '@/lib/smartFill';
 import { PlanError, categoriesOf, isMeWord, makeCtx, personOf, ymd, type ActionEnv } from '@/lib/ai/actionCore';
 import { saysPhrase } from '@/lib/ai/autoSave';
-import { Ask, account, category, clean, cleanAmount, cleanDate, cleanDraft, find, grounded, saysAmount, type Matcher } from '@/lib/ai/fill';
+import { Ask, PAYMENTS_SCHEMA, account, category, clean, cleanAmount, cleanDate, cleanDraft, find, formPayments, grounded, paymentTotal, readPayments, saysAmount, type Matcher } from '@/lib/ai/fill';
 import { fold, maskDigits } from '@/lib/ai/tools';
 
 // Reads a sentence (or a photo) into ONE open page form: the AI copies words into that
@@ -36,6 +36,7 @@ export function formSchema(kind: FormKind) {
       rest: { type: 'boolean', description: 'true when this line is whatever is left of the total.' },
       remove: REMOVE,
     }) } } : {}),
+    ...(form.payments ? { payments: PAYMENTS_SCHEMA } : {}),
     left_out: text('Words of the note that ask for something none of these fields can hold. "" when there are none.'),
   });
 }
@@ -130,9 +131,12 @@ export function readForm(answer: unknown, note: string, hasPhoto: boolean, r: Fo
   const numbers: string[] = [];
   const allowed = (types: FieldSpec['accounts']) => env.data.accounts.filter((x) => types!.includes(x.type));
 
+  const paid = spec.payments ? readPayments(a.payments, (s) => (hasPhoto ? s : grounded(s, note))) : { payments: [], account: '' };
+  numbers.push(...paid.payments.map((p) => p.amount));
+
   for (const [key, f] of Object.entries(spec.fields)) {
-    if (f.type === 'category' || !f.ai) continue;
-    const raw = clean(a[key], 200);
+    if (f.type === 'category' || !f.ai || (key === 'account' && paid.payments.length)) continue;
+    const raw = clean(a[key], 200) || (key === 'account' ? paid.account : '');
     if (!raw) {
       // With a single account to choose from, the form's own pick is no guess.
       if (f.need && !r.editing && !(f.type === 'account' && allowed(f.accounts).length < 2)) missing.add(key);
@@ -167,6 +171,17 @@ export function readForm(answer: unknown, note: string, hasPhoto: boolean, r: Fo
   if (r.kind === 'transaction') {
     if ((values.type || r.current.type) !== 'transfer') delete values.toAccount;
     else if (!values.toAccount && (!r.editing || values.type)) missing.add('toAccount');
+  }
+
+  let payments: FormFill['payments'];
+  if (paid.payments.length && (values.type || r.current.type || 'expense') === 'expense') {
+    const sum = paymentTotal(paid.payments);
+    const whole = spec.fields.total ? 'total' : 'amount';
+    if (sum && !values[whole]) { values[whole] = sum; missing.delete(whole); }
+    payments = formPayments(m, paid.payments, Number(values[whole] ?? 0), (ask) => { if (ask.said) extra.push({ code: 'account', params: { said: ask.said } }); });
+  } else if (paid.payments.length) {
+    extra.push({ code: 'onePayment' });
+    if (!r.editing) missing.add('account');
   }
 
   // Wages and tips given apart: the form wants them together.
@@ -275,6 +290,6 @@ export function readForm(answer: unknown, note: string, hasPhoto: boolean, r: Fo
 
   const seen = new Set<string>();
   const notes = [...extra, ...m.notes].filter((n) => !seen.has(JSON.stringify(n)) && seen.add(JSON.stringify(n)));
-  if (!Object.keys(values).length && !people.length && !lines.length && !notes.length) return { fill: null };
-  return { fill: { values, unclear: [...unclear], missing: [...missing].filter((k) => !values[k] && !unclear.has(k)), people, lines, notes } };
+  if (!Object.keys(values).length && !people.length && !lines.length && !payments && !notes.length) return { fill: null };
+  return { fill: { values, unclear: [...unclear], missing: [...missing].filter((k) => !values[k] && !unclear.has(k)), people, lines, ...(payments ? { payments } : {}), notes } };
 }

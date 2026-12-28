@@ -33,6 +33,7 @@ export function mayAutoSave(plan: ActionPlan, input: unknown, env: ActionEnv): b
     const i = input as { subscription?: unknown };
     return !i.subscription && s.amount > 0;
   }
+  if (!('id' in (plan.request.body as object))) return false; // paid with several accounts
   const tx = plan.request.body as Transaction;
   if (tx.date > ymd(env.now)) return false;
   // Looks like the same thing entered twice.

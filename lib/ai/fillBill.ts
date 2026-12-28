@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { categoriesOf, isMeWord, makeCtx, personIn, ymd, type ActionEnv } from '@/lib/ai/actionCore';
-import { Ask, account, category, clean, cleanAmount, cleanDate, cleanDraft, find, grounded, saysAmount, type Matcher } from '@/lib/ai/fill';
+import { Ask, PAYMENTS_SCHEMA, account, category, clean, cleanAmount, cleanDate, cleanDraft, find, formPayments, grounded, paymentTotal, readPayments, saysAmount, type Matcher } from '@/lib/ai/fill';
 import { maskDigits } from '@/lib/ai/tools';
 import { shareKey } from '@/lib/funding';
 import type { BillFill, BillFillResponse, FillNote } from '@/lib/smartFill';
@@ -18,6 +18,7 @@ export const BILL_SCHEMA = object({
   total: text('The final total as written or printed, number only.'),
   description: text('Short: the merchant or what it was for.'),
   account: text('Words the note uses for the account or card that paid.'),
+  payments: PAYMENTS_SCHEMA,
   category: text('Exact name from the category list, only when it clearly fits.'),
   date: text('YYYY-MM-DD, only when a day is mentioned or printed.'),
   items: {
@@ -116,6 +117,7 @@ export function readBill(answer: unknown, note: string, hasPhoto: boolean, tab: 
     return { label: clean(x.label, 60), price, people: ids.includes('') ? [] : [...new Set(ids)], taxRate: cleanRate(x.tax_rate) };
   });
 
+  const paid = readPayments(a.payments, (s) => grounded(s, note));
   const total = cleanAmount(a.total);
   const taxRate = cleanRate(a.tax_rate);
   const taxAmount = cleanAmount(a.tax_amount, 0);
@@ -130,7 +132,10 @@ export function readBill(answer: unknown, note: string, hasPhoto: boolean, tab: 
   const parts = a.final_parts === true && !extras && !needsTax && lines.length > 0 && lines.every((l) => l.people.length === 1 && !l.label)
     && new Set(lines.map((l) => l.people[0])).size === lines.length;
 
-  const said = grounded(clean(a.account), note);
+  const said = paid.payments.length ? '' : grounded(clean(a.account), note) || paid.account;
+  // Without a stated total, a plain bill is what the accounts paid together. With items the form adds those up instead.
+  const amount = total || (lines.length || extras ? '' : paymentTotal(paid.payments));
+  const payments = paid.payments.length ? formPayments(m, paid.payments, Number(amount), (ask) => { if (ask.said) extra.push({ code: 'account', params: { said: ask.said } }); }) : undefined;
   let accountId = '';
   if (said) {
     try { accountId = account(m, said, 'account').id; } catch (e) {
@@ -146,12 +151,12 @@ export function readBill(answer: unknown, note: string, hasPhoto: boolean, tab: 
 
   if (hasPhoto) extra.unshift({ code: 'photo' });
   else {
-    const numbers = [total, taxRate, taxAmount, tipAmount, tipPercent, discount, fee, ...lines.flatMap((l) => [l.price, l.taxRate])];
+    const numbers = [total, taxRate, taxAmount, tipAmount, tipPercent, discount, fee, ...paid.payments.map((p) => p.amount), ...lines.flatMap((l) => [l.price, l.taxRate])];
     if (numbers.some((x) => Number(x) > 0 && !saysAmount(note, cleanAmount(x)))) extra.unshift({ code: 'amount' });
     if (date && !note.includes(date)) extra.push({ code: 'date', params: { date } });
   }
   const bill: BillFill = {
-    amount: total, description, account: accountId, category: cat, date, needsTax,
+    amount, description, account: accountId, ...(payments ? { payments } : {}), category: cat, date, needsTax,
     mode: parts ? 'amounts' : lines.length || extras || needsTax ? 'items' : 'equal',
     amounts: parts ? Object.fromEntries(lines.map((l) => [l.people[0], l.price])) : {},
     bill: {

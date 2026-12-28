@@ -37,7 +37,8 @@ export function PageHeader({
 }) {
   return (
     <div className={cn('flex flex-col lg:flex-row lg:items-center justify-between gap-4', className)}>
-      <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+      {/* On desktop the title keeps its longest word whole; the actions wrap first. */}
+      <div className="flex items-center gap-3 sm:gap-4 min-w-0 lg:min-w-min lg:shrink-[999]">
         <span
           className={cn(
             'grid place-items-center shrink-0 rounded-2xl border shadow-sm',
@@ -47,10 +48,10 @@ export function PageHeader({
         >
           <Icon className="w-6 h-6 sm:w-7 sm:h-7" strokeWidth={2.25} />
         </span>
-        <div className="min-w-0">
+        <div className="min-w-0 lg:min-w-min">
           {/* Wraps to a second line instead of truncating, so long (e.g. Vietnamese)
               titles stay readable on phones. */}
-          <h1 className="text-2xl md:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 font-display break-words wrap-anywhere">
+          <h1 className="text-2xl md:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 font-display wrap-anywhere lg:wrap-normal">
             {title}
           </h1>
           {subtitle && (
@@ -62,7 +63,7 @@ export function PageHeader({
         // flex-wrap: three or more actions flow onto a second row on narrow
         // phones instead of pushing past the viewport (which dragged the whole
         // page into horizontal scroll — see Savings' 3-button header).
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 w-full lg:w-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 w-full lg:w-auto lg:shrink lg:justify-end">
           {action}
         </div>
       )}

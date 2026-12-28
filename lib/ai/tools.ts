@@ -8,8 +8,9 @@ import {
   calcSavingsRate,
   normalizeMerchant,
 } from '@/lib/calculations';
-import { groupFundingSpends, hasCustomShares, isRealPool, needsReimbursement, owedBackTotal, participantOverpaid, participantOwed, participantRepaid, spendOtherShares, spendReimbursement } from '@/lib/funding';
+import { groupFundingSpends, hasCustomShares, isRealPool, needsReimbursement, owedBack, owedBackTotal, participantOverpaid, participantOwed, participantRepaid, spendOtherShares, spendReimbursement } from '@/lib/funding';
 import type { FundingSpend } from '@/lib/funding';
+import { mergePaymentSplits, paymentsOf } from '@/lib/paymentSplit';
 import { isOneOffSplit, splitRemaining } from '@/lib/splits';
 import { OWNED_CATEGORIES, buildLinks, type RowLink } from '@/lib/ai/links';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
@@ -109,7 +110,7 @@ export const ADVISOR_TOOLS = [
   },
   {
     name: 'find_transactions',
-    description: `Spending or income matching a merchant/description text, category, date range and/or group tab: totals per month, the grand total, and the matching single transactions. Without a date range or tab, single rows cover the last ${DETAIL_MONTHS} months; with start_date/end_date or tab they can be any age. With tab, amount is the user's own part and wholeBill the full spending. Each row has its id, tab/tabId or splitId when it belongs to one, editable, and editWith = the action that changes it. When pages > 1, call again with the next page. Use for "how much did I pay for Spotify", "what did I buy at Costco", "show my recent transactions", and to get ids before a change.`,
+    description: `Spending or income matching a merchant/description text, category, date range and/or group tab: totals per month, the grand total, and the matching single transactions. Without a date range or tab, single rows cover the last ${DETAIL_MONTHS} months; with start_date/end_date or tab they can be any age. With tab, amount is the user's own part and wholeBill the full spending. A row with paidWith is one purchase paid with several accounts (what each paid of the whole bill). Each row has its id, tab/tabId or splitId when it belongs to one, editable, and editWith = the action that changes it. When pages > 1, call again with the next page. Use for "how much did I pay for Spotify", "what did I buy at Costco", "show my recent transactions", and to get ids before a change.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -184,7 +185,7 @@ function topMerchants(env: ToolEnv, input: Record<string, unknown>) {
   const months = new Set(lastMonths(env.now, clamp(input.months, 1, 12, 3)));
   const limit = clamp(input.limit, 1, 20, 10);
   const byMerchant = new Map<string, { total: number; count: number }>();
-  for (const t of env.data.transactions) {
+  for (const t of mergePaymentSplits(env.data.transactions)) {
     if (t.type !== 'expense' || !months.has(t.date.slice(0, 7))) continue;
     const name = normalizeMerchant(t.description).slice(0, 40) || t.category.toLowerCase();
     const row = byMerchant.get(name) ?? { total: 0, count: 0 };
@@ -348,7 +349,7 @@ function findTransactions(env: ToolEnv, input: Record<string, unknown>) {
   const links = buildLinks(env);
   const accountName = new Map(env.data.accounts.map((a) => [a.id, maskDigits(a.name)]));
 
-  const hits: Transaction[] = [];
+  const found: Transaction[] = [];
   for (const t of env.data.transactions) {
     if (inWindow ? !inWindow.has(t.date.slice(0, 7)) : (start && t.date < start) || (end && t.date > end)) continue;
     if (cat && t.category.toLowerCase() !== cat) continue;
@@ -358,8 +359,16 @@ function findTransactions(env: ToolEnv, input: Record<string, unknown>) {
       if (link?.kind !== 'tab_spend' || link.tab.id !== tab.id) continue;
       if (t.type === 'transfer' && link.spend.myShare > 0) continue; // one row per spending: the user's own part
     } else if (t.type === 'transfer' && (q || cat)) continue; // transfers only show up in the unfiltered list
-    hits.push(t);
+    found.push(t);
   }
+  const hits = mergePaymentSplits(found); // paid with several accounts = one row of the full amount
+  const groups = new Map<string, Transaction[]>();
+  for (const t of env.data.transactions) if (t.splitGroupId) groups.set(t.splitGroupId, [...(groups.get(t.splitGroupId) ?? []), t]);
+  /** What each account paid, when it was more than one. */
+  const paidWith = (t: Transaction) => {
+    const parts = paymentsOf((t.splitGroupId && groups.get(t.splitGroupId)) || []);
+    return parts.length > 1 ? { paidWith: parts.map((p) => ({ account: accountName.get(p.account) ?? '', amount: usd2(p.amount) })) } : {};
+  };
   const months = window ?? [...new Set(hits.map((t) => t.date.slice(0, 7)))].sort();
   const idx = new Map(months.map((m, i) => [m, i]));
   const spending = new Array<number>(months.length).fill(0);
@@ -386,7 +395,7 @@ function findTransactions(env: ToolEnv, input: Record<string, unknown>) {
       const link = links.get(t.id);
       const spend = link?.kind === 'tab_spend' ? link : null;
       return {
-        id: t.id, date: t.date, description: maskDigits(t.description), amount: usd2(t.amount), type: t.type, category: t.category, account: accountName.get(t.account) ?? '',
+        id: t.id, date: t.date, description: maskDigits(t.description), amount: usd2(t.amount), type: t.type, category: t.category, account: accountName.get(t.account) ?? '', ...paidWith(t),
         ...editInfo(t, link),
         ...(spend ? { wholeBill: usd2(spend.spend.amount) } : {}),
         ...(spend && hasCustomShares(spend.tab, spend.spend.key) ? { customShares: customShares(spend.tab, spend.spend) } : {}),
@@ -416,9 +425,10 @@ function vaultSpendings(env: ToolEnv, f: Funding) {
     spendings: list.slice(0, MAX_SPENDINGS).map((x) => {
       const r = spendReimbursement(f, x.key);
       return {
-        id: x.txIds[0], date: x.date, description: maskDigits(x.description), amount: usd2(x.amount), paidWith: acct.get(x.chargedAccount) ?? '',
-        status: r ? 'reimbursed' : owed(x) ? 'owed_back' : 'paid_from_pool',
-        ...(r ? { reimbursedAt: r.date, moneyMovedByApp: !r.noTransfer } : {}),
+        id: x.txIds[0], date: x.date, description: maskDigits(x.description), amount: usd2(x.amount), paidWith: x.payments ? x.payments.map((p) => ({ account: acct.get(p.account) ?? '', amount: usd2(p.amount) })) : acct.get(x.chargedAccount) ?? '',
+        status: owed(x) ? 'owed_back' : r ? 'reimbursed' : 'paid_from_pool',
+        ...(x.payments && owed(x) ? { stillOwed: owedBack(f, x) } : {}),
+        ...(r && !owed(x) ? { reimbursedAt: r.date, moneyMovedByApp: !r.noTransfer } : {}),
       };
     }),
     ...(list.length > MAX_SPENDINGS ? { moreSpendingsNotShown: list.length - MAX_SPENDINGS } : {}),

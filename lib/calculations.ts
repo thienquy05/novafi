@@ -2,6 +2,7 @@ import type {
   Account, Transaction, Bill, Budget, Loan, Split, Goal, PaycheckEntry, TaxSettings,
   BudgetBucket, CategoryBucketMap, NetWorthSnapshot, Funding,
 } from '@/types';
+import { mergePaymentSplits } from './paymentSplit';
 import { BUDGET_BUCKETS, DEFAULT_CATEGORY_BUCKETS, DEFAULT_BUCKET_TARGETS } from '@/types';
 
 // ── Net Worth ─────────────────────────────────────────────────────────────────
@@ -1926,7 +1927,7 @@ export function detectSubscriptions(
 ): Subscription[] {
   const skip = new Set(dismissed);
   const groups = new Map<string, Transaction[]>();
-  for (const t of transactions) {
+  for (const t of mergePaymentSplits(transactions)) {
     if (t.type !== 'expense' || t.amount <= 0) continue;
     const key = normalizeMerchant(t.description);
     if (!key || skip.has(key)) continue;

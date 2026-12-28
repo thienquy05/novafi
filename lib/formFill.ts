@@ -1,4 +1,4 @@
-import type { FillNote } from '@/lib/smartFill';
+import type { FillNote, FillPayment } from '@/lib/smartFill';
 import type { Account } from '@/types';
 
 // Smart Fill for the page forms (loan, bill, budget…): what each form can be filled with,
@@ -32,6 +32,8 @@ type FormSpec = {
   fields: Record<string, FieldSpec>;
   people?: string;
   lines?: true;
+  /** Several accounts can pay for it. */
+  payments?: true;
   /** No photos (a picture of a card would show its number). */
   noPhoto?: true;
 };
@@ -45,6 +47,7 @@ export const FORMS: Record<FormKind, FormSpec> = {
   transaction: {
     about: 'one expense, income, or transfer between the user\'s own accounts (also paying a credit card)',
     name: 'description',
+    payments: true,
     fields: {
       type: { type: 'choice', choices: ['expense', 'income', 'transfer'], ai: 'What it is.' },
       amount: { type: 'money', need: true, ai: 'The amount. For a receipt, its final total.' },
@@ -79,6 +82,7 @@ export const FORMS: Record<FormKind, FormSpec> = {
       myShare: { type: 'money', zero: true, ai: 'The user\'s own part, only when stated.' },
     },
     people: 'The OTHER people who share it (never the user).',
+    payments: true,
   },
   loan: {
     about: 'money lent to or borrowed from someone',
@@ -183,6 +187,8 @@ export type FormFill = {
   missing: string[];
   people: FillPerson[];
   lines: FillLine[];
+  /** Set when several accounts paid; `values.account` is then not. */
+  payments?: FillPayment[];
   notes: FillNote[];
 };
 export type FormFillResponse = { fill: FormFill | null };

@@ -312,6 +312,10 @@
     "saveFailed": "We couldn't confirm this was saved. Check Transactions before saving again, so it isn't added twice."
   },
   "smartFill": {
+    "note_payments": "the text doesn't say how much each account paid",
+    "note_onePayment": "only one account can be used for this here",
+    "need_payment": "Which account paid part {n}?",
+    "problem_paymentsSum": "The accounts paid {sum} together, but the total is {amount}.",
     "autoShort": "Sent to AI. Clear entries save right away.",
     "confirmLong": "Nothing is saved until you confirm.",
     "autoLong": "One clear expense, income, transfer or subscription saves right away, and you can undo it. Anything else waits for your OK.",
@@ -543,6 +547,31 @@
     "partOther": "{x} other",
     "partTax": "{x} tax",
     "partTip": "{x} tip"
+  },
+  "payment": {
+    "splitLocked": "This is your share of a split with people. Change it in Splits.",
+    "paidBack": "{name} already paid part of this back, so these accounts can't be changed that way.",
+    "fromAccount": "From {account}",
+    "title": "Split payment",
+    "start": "Pay with more than one account",
+    "one": "Use one account",
+    "add": "Add an account",
+    "account": "Account {n}",
+    "amount": "Amount",
+    "remove": "Remove account {n}",
+    "hint": "Leave an amount empty for an equal part of what's left.",
+    "adds": "Adds up to {amount}",
+    "left": "{amount} left to assign",
+    "over": "{amount} more than the total",
+    "issue_total": "Type the total amount first",
+    "issue_account": "Choose every account",
+    "issue_same": "Each account can be used once",
+    "issue_zero": "Every account must pay something",
+    "paidWith": "Paid with {n} accounts",
+    "partOf": "Part of {total}",
+    "confirmDelete": "Delete this whole payment, on all its accounts?",
+    "tabLocked": "This belongs to a group tab. Change it on the Funding page.",
+    "linkedLocked": "This payment can't be edited here. Delete it and record it again."
   },
   "transactions": {
     "title": "Transactions",

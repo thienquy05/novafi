@@ -6,11 +6,13 @@ import { Button } from '@/components/ui/Button';
 import { CompactInput, CompactSelect, Segmented } from '@/components/ui/CompactField';
 import { Modal } from '@/components/ui/Modal';
 import { PastHint } from '@/components/PastHint';
+import { PaymentSplit } from '@/components/PaymentSplit';
 import { SmartFill, askText } from '@/components/SmartFill';
 import { ensureResources } from '@/lib/client/store';
 import { clearFill, mergeFill, type FillAsk, type FillForm } from '@/lib/smartFill';
 import { generateId, today, formatCurrency, parseTagInput } from '@/lib/utils';
 import { evaluatePaymentSafety, isOverdraftAssessable } from '@/lib/calculations';
+import { buildPaymentTxs, newPaymentRow, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
 import type { Account, Bill, Transaction } from '@/types';
 import { useCategories } from '@/hooks/useCategories';
 import { useTranslation } from '@/lib/i18n/context';
@@ -38,6 +40,8 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  // Paid with several accounts; null = just `form.account`.
+  const [payments, setPayments] = useState<PaymentRow[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   // Fields still holding a Smart Fill value, and what it couldn't find.
@@ -87,19 +91,20 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
   // account — deposit accounts (overdraft / below buffer) and credit cards with a
   // limit (over the credit limit) — so the warning fires however the spend is
   // entered, matching the dashboard prediction alert.
-  const safety = (() => {
-    if (form.type === 'income') return null;
-    const amount = parseFloat(form.amount) || 0;
-    if (!form.account || amount <= 0) return null;
-    const account = accounts.find((a) => a.id === form.account);
-    if (!account || !isOverdraftAssessable(account)) return null;
-    const result = evaluatePaymentSafety({ account, amount, bills });
-    return result.status === 'ok' ? null : result;
-  })();
+  // A split payment is checked per account, for the part that account pays.
+  const total = parseFloat(form.amount) || 0;
+  const paid = payments ? resolvePayments(total, payments) : null;
+  const warnings = form.type === 'income' ? [] : (paid?.parts ?? [{ account: form.account, amount: total }]).flatMap((part) => {
+    const account = accounts.find((a) => a.id === part.account);
+    if (!account || part.amount <= 0 || !isOverdraftAssessable(account)) return [];
+    const result = evaluatePaymentSafety({ account, amount: part.amount, bills });
+    return result.status === 'ok' ? [] : [{ ...result, account }];
+  });
 
   function handleTypeChange(type: Transaction['type']) {
     if (type === form.type) return;
     setForm((f) => ({ ...f, type, category: '' }));
+    if (type !== 'expense') setPayments(null);
   }
 
   /** The user typed or chose this one: Smart Fill no longer owns it. */
@@ -111,18 +116,22 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
   function handleFill(fill: FillForm, missing: FillAsk[]) {
     const next = mergeFill(form, fill, filled, today());
     setForm(next.form);
+    // Several accounts paid, or an earlier reading that said so is replaced.
+    if (fill.payments) { setPayments(fill.payments.map((p) => newPaymentRow(generateId(), p.account, p.amount))); next.filled.add('payments'); }
+    else if (fill.type !== 'expense' || fill.account || filled.has('payments')) setPayments(null);
     setFilled(next.filled);
     setAsks(missing);
   }
 
   function handleCards() {
     setForm(clearFill(form, filled, today()));
+    if (filled.has('payments')) setPayments(null);
     setFilled(new Set());
     setAsks([]);
   }
 
   /** Nothing typed or chosen by hand: only then may a clear sentence be saved without using the form. */
-  const untouched = !form.tags && (form.type === 'expense' || filled.size > 0) && (form.date === today() || filled.has('date'))
+  const untouched = !form.tags && (!payments || filled.has('payments')) && (form.type === 'expense' || filled.size > 0) && (form.date === today() || filled.has('date'))
     && (['amount', 'description', 'category', 'account', 'toAccount'] as const).every((k) => !form[k] || filled.has(k));
 
   /** "Which account?" under a field Smart Fill couldn't find, until it has a value. */
@@ -133,40 +142,41 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
 
   function handleOpen() {
     setForm(emptyForm());
+    setPayments(null);
     setOpen(true);
   }
 
   function handleClose() {
     setOpen(false);
     setForm(emptyForm());
+    setPayments(null);
     setFilled(new Set());
     setAsks([]);
     setSaveFailed(false);
   }
 
-  const canSave = !saving && parseFloat(form.amount) > 0 && !!form.account && !!form.date && (form.type === 'transfer' ? !!form.toAccount : !!form.category);
+  const canSave = !saving && total > 0 && (paid ? !paid.issue : !!form.account) && !!form.date && (form.type === 'transfer' ? !!form.toAccount : !!form.category);
 
   async function handleSave() {
     if (!canSave) return;
     setSaving(true);
     setSaveFailed(false);
-    const tx: Transaction = {
-      id: generateId(),
+    const base = {
       date: form.date,
       description: form.description,
-      amount: parseFloat(form.amount) || 0,
       type: form.type,
       category: form.type === 'transfer' ? 'Transfer' : form.category,
-      account: form.account,
       toAccount: form.type === 'transfer' ? form.toAccount : undefined,
       createdAt: new Date().toISOString(),
       tags: parseTagInput(form.tags),
     };
+    const tx: Transaction = { ...base, id: generateId(), amount: total, account: form.account };
+    const groupId = generateId();
 
     try {
       const res = await fetch('/api/transactions', {
         method: 'POST',
-        body: JSON.stringify(tx),
+        body: JSON.stringify(paid ? { splits: buildPaymentTxs(base, paid.parts, groupId, generateId) } : tx),
         headers: { 'Content-Type': 'application/json' },
       });
       if (!res.ok) throw new Error();
@@ -175,7 +185,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
       toast(t('transactions.toastAdded'), 'success', {
         label: t('common.undo'),
         onClick: () => {
-          fetch('/api/transactions', { method: 'DELETE', body: JSON.stringify({ id: tx.id }), headers: { 'Content-Type': 'application/json' } })
+          fetch('/api/transactions', { method: 'DELETE', body: JSON.stringify(paid ? { groupId } : { id: tx.id }), headers: { 'Content-Type': 'application/json' } })
             .then((r) => {
               if (!r.ok) throw new Error();
               toast(t('transactions.toastUndone'), 'success');
@@ -196,6 +206,8 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
     setSaving(false);
     router.refresh();
   }
+
+  const payFrom = accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? t('quickAdd.optionOwed', { name: a.name, amount: formatCurrency(a.balance) }) : `${a.name} (${formatCurrency(a.balance)})` }));
 
   return (
     <>
@@ -262,26 +274,36 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
               <div className="col-span-2 empty:hidden">
                 <PastHint
                   description={form.description} type={form.type} transactions={past} categories={categories} accounts={accounts}
-                  free={(['category', 'account', 'amount'] as const).filter((k) => !form[k])}
+                  free={(['category', 'account', 'amount'] as const).filter((k) => !form[k] && !(payments && k === 'account'))}
                   onUse={(use) => setForm((f) => ({ ...f, ...use }))}
                 />
               </div>
             )}
             {form.type !== 'transfer' && (
               <CompactSelect
+                className={payments ? 'col-span-2' : undefined}
                 label={t('common.category')} error={missingText('category')} filled={filled.has('category')} value={form.category}
                 options={[{ value: '', label: t('common.selectPlaceholder') }, ...categories.map((c) => ({ value: c, label: c }))]}
                 onChange={(e) => edit('category', e.target.value)}
               />
             )}
-            <CompactSelect
-              label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')} error={missingText('account')} filled={filled.has('account')} value={form.account}
-              options={[
-                { value: '', label: t('common.selectPlaceholder') },
-                ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? t('quickAdd.optionOwed', { name: a.name, amount: formatCurrency(a.balance) }) : `${a.name} (${formatCurrency(a.balance)})` })),
-              ]}
-              onChange={(e) => edit('account', e.target.value)}
-            />
+            {!payments && (
+              <CompactSelect
+                label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')} error={missingText('account')} filled={filled.has('account')} value={form.account}
+                options={[{ value: '', label: t('common.selectPlaceholder') }, ...payFrom]}
+                onChange={(e) => edit('account', e.target.value)}
+              />
+            )}
+            {form.type === 'expense' && (
+              <PaymentSplit
+                className="col-span-2" rows={payments} total={total} account={form.account} accounts={payFrom}
+                onChange={(rows, account) => {
+                  setPayments(rows);
+                  setFilled(new Set([...filled].filter((x) => x !== 'payments' && !(account !== undefined && x === 'account'))));
+                  if (account !== undefined) setForm((f) => ({ ...f, account }));
+                }}
+              />
+            )}
             {form.type === 'transfer' && (
               <CompactSelect
                 label={t('transactions.toAccount')} error={missingText('toAccount')} filled={filled.has('toAccount')} value={form.toAccount}
@@ -314,7 +336,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
               account, eats into the buffer you set, or runs a credit card past
               its limit. `severe` (overdraft / over-limit) shows red, a buffer dip
               shows amber. */}
-          {safety && (() => {
+          {warnings.map((safety) => {
             const severe = safety.status === 'overdraft' || safety.status === 'overLimit';
             const title =
               safety.status === 'overdraft' ? t('quickAdd.safeguardOverdraftTitle')
@@ -328,7 +350,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
                   ? t('quickAdd.safeguardDetailWithBills', { projected: formatCurrency(safety.projectedBalance), bills: formatCurrency(safety.upcomingTotal) })
                   : t('quickAdd.safeguardDetail', { projected: formatCurrency(safety.projectedBalance) }));
             return (
-              <div className={`flex items-start gap-2 px-3.5 py-2 rounded-2xl border ${
+              <div key={safety.account.id} className={`flex items-start gap-2 px-3.5 py-2 rounded-2xl border ${
                 severe
                   ? 'bg-rose-50 dark:bg-rose-900/30 border-rose-200 dark:border-rose-800/50'
                   : 'bg-amber-50 dark:bg-amber-900/30 border-amber-200 dark:border-amber-800/50'
@@ -336,7 +358,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
                 <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${severe ? 'text-rose-500 dark:text-rose-400' : 'text-amber-500 dark:text-amber-400'}`} />
                 <div className="min-w-0">
                   <p className={`text-xs font-bold ${severe ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300'}`}>
-                    {title}
+                    {payments ? `${safety.account.name}: ${title}` : title}
                   </p>
                   <p className={`text-xs font-medium mt-0.5 ${severe ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`}>
                     {detail}
@@ -345,7 +367,7 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
                 </div>
               </div>
             );
-          })()}
+          })}
         </div>
 
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-3">

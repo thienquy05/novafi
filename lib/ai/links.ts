@@ -1,5 +1,5 @@
 import { groupFundingSpends, type FundingSpend } from '@/lib/funding';
-import { isOneOffSplit } from '@/lib/splits';
+import { isOneOffSplit, myShareRows } from '@/lib/splits';
 import type { Funding, Loan, Split, Transaction } from '@/types';
 
 // Which record owns a ledger row. A row created by a group tab, a split or a loan is
@@ -25,8 +25,10 @@ export function buildLinks(env: Source): Map<string, RowLink> {
     for (const id of [tab.contributionTxId, ...tab.repayments.map((r) => r.id), ...(tab.contributions ?? []).map((x) => x.id), ...(tab.reimbursements ?? []).map((r) => r.id)]) add(id, { kind: 'tab_cash', tab });
   }
   for (const loan of env.loans) for (const id of [loan.principalTxId, ...loan.repaymentTxIds]) add(id, { kind: 'loan', loan });
+  // The user's own share is several rows when several accounts paid it.
+  const shareRows = new Map([...new Set(env.splits.map((x) => x.myShareTxId))].filter((id) => !!id).map((id) => [id!, myShareRows([{ myShareTxId: id }], env.data.transactions).map((x) => x.id)]));
   for (const split of env.splits) {
-    add(split.myShareTxId, { kind: 'split', split, role: 'mine' });
+    for (const id of [split.myShareTxId, ...(shareRows.get(split.myShareTxId ?? '') ?? [])]) add(id, { kind: 'split', split, role: 'mine' });
     add(split.frontedTxId, { kind: 'split', split, role: 'fronted' });
     for (const id of [split.settleTxId, ...split.repaymentTxIds]) add(id, { kind: 'split', split, role: 'payback' });
   }

@@ -171,4 +171,26 @@ describe('client store', () => {
     expect(fn).toHaveBeenCalledTimes(2); // unsubscribed → no further calls
     restore();
   });
+
+  it('still returns every key when a write clears the cache mid-load', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const fetcher = vi.fn(async (keys: readonly BatchKey[]) => {
+      if (keys.includes('transactions')) await gate;
+      const out = {} as Record<string, unknown>;
+      for (const k of keys) out[k] = [{ id: k }];
+      return out as Pick<BatchData, BatchKey>;
+    });
+    const restore = __setFetcherForTests(fetcher);
+
+    await ensureResources(['accounts']);
+    const load = ensureResources(['accounts', 'transactions']); // accounts are fresh → not requested
+    invalidateClientCache();
+    release();
+
+    const r = await load;
+    expect(r.accounts).toEqual([{ id: 'accounts' }]);
+    expect(r.transactions).toEqual([{ id: 'transactions' }]);
+    restore();
+  });
 });

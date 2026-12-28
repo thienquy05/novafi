@@ -1,5 +1,7 @@
 import { t } from '@/lib/i18n';
 import { roundCents } from '@/lib/calculations';
+import { allocateCents } from '@/lib/funding';
+import { resolvePayments, type PaymentPart } from '@/lib/paymentSplit';
 import { formatCurrency, generateId } from '@/lib/utils';
 import type { UndoSource } from '@/lib/ai/history';
 import { fold, nameMatches, type ToolEnv } from '@/lib/ai/tools';
@@ -22,7 +24,7 @@ export type ActionRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: ActionPat
 /** `requests` run in order through the write routes; `request` is the first one (most plans have exactly one). */
 export type ActionPlan = { tool: string; title: string; lines: string[]; risky: boolean; /** Something was matched only roughly. */ loose: boolean; request: ActionRequest; requests: ActionRequest[]; fp: string };
 /** Why a plan was refused, for screens that explain it in the user's language (`error` itself is written for Nova). */
-export type PlanProblem = { code: 'ambiguous' | 'unknown' | 'unavailable' | 'exists' | 'sharesOver' | 'sharesShort' | 'sharesTwice' | 'notInTab' | 'fixedTab'; params?: Record<string, string> };
+export type PlanProblem = { code: 'ambiguous' | 'unknown' | 'unavailable' | 'exists' | 'sharesOver' | 'sharesShort' | 'sharesTwice' | 'paymentsSum' | 'notInTab' | 'fixedTab'; params?: Record<string, string> };
 export type PlanResult = { ok: true; plan: ActionPlan } | { ok: false; error: string; options?: string[]; problem?: PlanProblem };
 
 export class PlanError extends Error {
@@ -36,6 +38,13 @@ export const CONFIRM_FIRST = {
 export const DATE = { type: 'string', description: 'YYYY-MM-DD; default today.' } as const;
 export const TAB = { type: 'string', description: 'Group tab name (or its start), as listed by accounts_and_tabs.' } as const;
 export const ACCOUNT = (what: string) => ({ type: 'string', description: `${what} — account name as listed by accounts_and_tabs.` }) as const;
+
+/** Several accounts paying one thing. */
+export const PAYMENTS = {
+  type: 'array',
+  description: 'Only when SEVERAL accounts paid for this one thing ("half cash, half Chase"): every account that paid, instead of account. Leave amount out when the user gave none: accounts without one share the rest equally (none at all = equal parts). The parts must add up to the whole amount paid. Never make several transactions for one purchase.',
+  items: { type: 'object', properties: { account: ACCOUNT('Account or card that paid this part'), amount: { type: 'number' } }, required: ['account'] },
+} as const;
 
 export const str = (v: unknown, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -122,6 +131,33 @@ export function makeCtx(env: ActionEnv): Ctx {
     acct: (id) => accountName.get(id) ?? (id ? id : '—'),
   };
 }
+
+// ── Paid with several accounts ────────────────────────────────────────────────
+
+/** The `payments` input as parts of `total`; null when it wasn't given. */
+export function paymentsIn(c: Ctx, input: unknown, total: number): PaymentPart[] | null {
+  if (!Array.isArray(input) || !input.length) return null;
+  const given = (input as ({ account?: unknown; amount?: unknown } | null)[]).slice(0, 20);
+  if (given.length < 2) throw new PlanError('payments is for two or more accounts; use account when only one paid');
+  const rows = given.map((x) => ({ account: accountOf(c, x?.account).id, amount: x?.amount == null || x.amount === '' ? '' : String(amountOf(x.amount, 'payment amount')) }));
+  const { parts, left, issue } = resolvePayments(total, rows);
+  if (issue === 'same') throw new PlanError('the same account is listed twice in payments');
+  if (issue === 'zero') throw new PlanError('an account in payments would pay nothing; leave it out');
+  if (issue) {
+    const params = { sum: formatCurrency(roundCents(total - left)), amount: formatCurrency(total) };
+    throw new PlanError(`the payments add up to ${params.sum} but ${params.amount} was paid`, undefined, { code: 'paymentsSum', params });
+  }
+  return parts;
+}
+
+/** The same accounts paying a new total, each keeping its proportion. */
+export const scalePayments = (parts: PaymentPart[], total: number): PaymentPart[] => {
+  const amounts = allocateCents(total, parts.map((p) => p.amount));
+  return parts.map((p, n) => ({ ...p, amount: amounts[n] })).filter((p) => p.amount > 0);
+};
+
+/** "Chase", or "Cash $30.00 + Chase $30.00" when several paid. */
+export const paidText = (c: Ctx, parts: PaymentPart[]) => (parts.length === 1 ? c.acct(parts[0].account) : parts.map((p) => `${c.acct(p.account)} ${c.money(p.amount)}`).join(' + '));
 
 // ── Shared by the planners ────────────────────────────────────────────────────
 

@@ -18,15 +18,15 @@ describe('Nova card wording', () => {
   });
 
   it('uses the same placeholders in both languages', () => {
-    for (const key of [...leaves(en.nova, 'nova'), ...leaves(en.smartFill, 'smartFill'), ...leaves(en.quickAdd, 'quickAdd'), ...leaves(en.bill, 'bill'), ...leaves(en.formFill, 'formFill'), ...leaves(en.suggest, 'suggest')]) expect([key, holes(at(vi, key))]).toEqual([key, holes(at(en, key))]);
+    for (const key of [...leaves(en.nova, 'nova'), ...leaves(en.smartFill, 'smartFill'), ...leaves(en.quickAdd, 'quickAdd'), ...leaves(en.bill, 'bill'), ...leaves(en.formFill, 'formFill'), ...leaves(en.suggest, 'suggest'), ...leaves(en.payment, 'payment')]) expect([key, holes(at(vi, key))]).toEqual([key, holes(at(en, key))]);
   });
 
   it('has a question, note or message for everything Smart Fill can say', () => {
     const keys = [
-      ...['amount', 'description', 'account', 'from', 'to', 'category', 'date', 'frequency', 'direction', 'person', 'tab', 'target'].map((x) => `need_${x}`),
+      ...['amount', 'description', 'account', 'from', 'to', 'category', 'date', 'frequency', 'direction', 'person', 'tab', 'target', 'payment'].map((x) => `need_${x}`),
       ...['ambiguous', 'unknown', 'same'].map((x) => `why_${x}`),
-      ...['match', 'categoryPast', 'categoryAi', 'amount', 'date', 'photo', 'who', 'account', 'newPerson', 'unused'].map((x) => `note_${x}`),
-      ...[...['lib/ai/fill.ts', 'lib/ai/actionCore.ts', 'lib/ai/actions-edits.ts', 'lib/ai/actions-records.ts'].map((f) => readFileSync(f, 'utf8')).join('\n').matchAll(/new Problem\('(\w+)'|code: '(\w+)'(?=[,\s}])/g)].map((x) => x[1] ?? x[2]).filter((x) => !/^(match|categoryPast|categoryAi|amount|date|photo|who|account)$/.test(x)).map((x) => `problem_${x}`),
+      ...['match', 'categoryPast', 'categoryAi', 'amount', 'date', 'photo', 'who', 'account', 'newPerson', 'unused', 'payments', 'onePayment'].map((x) => `note_${x}`),
+      ...[...['lib/ai/fill.ts', 'lib/ai/actionCore.ts', 'lib/ai/actions-edits.ts', 'lib/ai/actions-records.ts'].map((f) => readFileSync(f, 'utf8')).join('\n').matchAll(/new Problem\('(\w+)'|code: '(\w+)'(?=[,\s}])/g)].map((x) => x[1] ?? x[2]).filter((x) => !/^(match|categoryPast|categoryAi|amount|date|photo|who|account|payments|onePayment)$/.test(x)).map((x) => `problem_${x}`),
       'problem_nothingToRepay', 'problem_generic',
     ];
     expect(keys.length).toBeGreaterThan(30);

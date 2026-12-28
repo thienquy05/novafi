@@ -51,9 +51,9 @@ export function FormFill({ kind, editing, values, accounts = [], locked, onFill 
     return {
       changes: [
         ...r.changed.map((c) => `${t(`formFill.f.${c.key}`)}: ${show(c.key, c.from)} → ${show(c.key, c.to)}`),
-        ...(editing ? [...reading.people.map((p) => part(p.name, p.amount, p.remove)), ...reading.lines.map((l) => part(l.category, l.amount, l.remove))].filter(Boolean) : []),
+        ...(editing ? [...reading.people.map((p) => part(p.name, p.amount, p.remove)), ...reading.lines.map((l) => part(l.category, l.amount, l.remove)), ...(reading.payments && !locked?.includes('account') ? [reading.payments.map((p) => part(show('account', p.account), p.amount, false)).join(' + ')] : [])].filter(Boolean) : []),
       ],
-      check: [...r.check.map((k) => t(`formFill.f.${k}`)), ...r.refused.map((k) => t('formFill.locked', { field: t(`formFill.f.${k}`) }))],
+      check: [...r.check.map((k) => t(`formFill.f.${k}`)), ...(reading.payments && locked?.includes('account') ? ['account'] : []).concat(r.refused).map((k) => t('formFill.locked', { field: t(`formFill.f.${k}`) }))],
     };
   }
 

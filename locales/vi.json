@@ -312,6 +312,10 @@
     "saveFailed": "Chưa chắc đã lưu được. Xem trang Giao dịch trước khi lưu lại để không bị thêm hai lần."
   },
   "smartFill": {
+    "note_payments": "nội dung không nói rõ mỗi tài khoản trả bao nhiêu",
+    "note_onePayment": "ở đây chỉ dùng được một tài khoản",
+    "need_payment": "Tài khoản nào trả phần {n}?",
+    "problem_paymentsSum": "Các tài khoản trả tổng cộng {sum}, nhưng tổng hóa đơn là {amount}.",
     "autoShort": "Gửi cho AI. Mục rõ ràng được lưu ngay.",
     "confirmLong": "Chưa lưu gì cho đến khi bạn xác nhận.",
     "autoLong": "Một khoản chi, thu, chuyển tiền hoặc gói đăng ký rõ ràng được lưu ngay và có thể hoàn tác. Mục khác chờ bạn đồng ý.",
@@ -543,6 +547,31 @@
     "partOther": "{x} khác",
     "partTax": "{x} thuế",
     "partTip": "{x} tip"
+  },
+  "payment": {
+    "splitLocked": "Đây là phần của bạn trong khoản chia với người khác. Hãy sửa trong mục Chia.",
+    "paidBack": "{name} đã trả lại một phần, nên không thể đổi tài khoản như vậy.",
+    "fromAccount": "Từ {account}",
+    "title": "Trả bằng nhiều tài khoản",
+    "start": "Trả bằng nhiều tài khoản",
+    "one": "Dùng một tài khoản",
+    "add": "Thêm tài khoản",
+    "account": "Tài khoản {n}",
+    "amount": "Số tiền",
+    "remove": "Bỏ tài khoản {n}",
+    "hint": "Để trống số tiền = phần đều của số còn lại.",
+    "adds": "Tổng khớp {amount}",
+    "left": "Còn {amount} chưa chia",
+    "over": "Nhiều hơn tổng {amount}",
+    "issue_total": "Nhập tổng số tiền trước",
+    "issue_account": "Chọn đủ các tài khoản",
+    "issue_same": "Mỗi tài khoản chỉ dùng một lần",
+    "issue_zero": "Tài khoản nào cũng phải trả một phần",
+    "paidWith": "Trả bằng {n} tài khoản",
+    "partOf": "Một phần của {total}",
+    "confirmDelete": "Xóa toàn bộ khoản này, trên tất cả các tài khoản?",
+    "tabLocked": "Khoản này thuộc một quỹ nhóm. Hãy sửa ở trang Quỹ chung.",
+    "linkedLocked": "Không thể sửa khoản này ở đây. Hãy xóa rồi ghi lại."
   },
   "transactions": {
     "title": "Giao dịch",

@@ -1,5 +1,6 @@
 import { fold } from '@/lib/ai/tools';
 import { OWNED_CATEGORIES } from '@/lib/ai/links';
+import { mergePaymentSplits } from '@/lib/paymentSplit';
 import type { Transaction } from '@/types';
 
 const LOOK_BACK = 10;
@@ -12,7 +13,7 @@ const LOOK_BACK = 10;
 export function pastCategoryFor(description: string, type: 'expense' | 'income', transactions: Transaction[], allowed: string[]): string | null {
   const key = fold(description);
   if (!key) return null;
-  const rows = transactions
+  const rows = mergePaymentSplits(transactions)
     .filter((x) => x.type === type && !OWNED_CATEGORIES.has(x.category) && fold(x.description) === key)
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, LOOK_BACK);
@@ -38,7 +39,7 @@ function usual(values: string[]): string {
 export function pastChoiceFor(description: string, type: 'expense' | 'income', transactions: Transaction[], categories: string[], accountIds: string[]): PastChoice {
   const key = fold(description);
   if (!key) return { category: '', account: '', amount: '' };
-  const rows = transactions
+  const rows = mergePaymentSplits(transactions)
     .filter((x) => x.type === type && !OWNED_CATEGORIES.has(x.category) && fold(x.description) === key)
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, LOOK_BACK);

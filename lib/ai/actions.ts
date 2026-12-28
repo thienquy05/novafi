@@ -5,13 +5,15 @@ import { roundCents } from '@/lib/calculations';
 import { formatCurrency, generateId } from '@/lib/utils';
 import {
   repaymentBelongsTo, buildRefundTx, buildRepayTx, defaultMyShare, groupFundingSpends, isRealPool, markReimbursed, needsReimbursement,
-  participantOverpaid, participantOwed, participantRepaid, planSpendAdd, planVirtualPoolEdit, resplitOpenTab, splitCents,
+  participantOverpaid, participantOwed, participantRepaid, planSpendAdd, planVirtualPoolEdit, resplitOpenTab, spendPayments, splitCents,
 } from '@/lib/funding';
 import { buildLoanTx } from '@/lib/loans';
+import { buildPaymentTxs, paidWithSeveral, paymentGroupOf, samePayments, type PaymentPart } from '@/lib/paymentSplit';
 import { buildSplitTx, splitRemaining } from '@/lib/splits';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import {
-  ACCOUNT, CONFIRM_FIRST, DATE, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, makeCtx, needRead, personIn, pickByName, str, tabOf,
+  ACCOUNT, CONFIRM_FIRST, DATE, PAYMENTS, PlanError, TAB, accountOf, amountOf, categoryOf, dateOf, has, isMeWord, makeCtx, needRead, paidText, paymentsIn, personIn, pickByName,
+  post, scalePayments, send, str, tabOf,
   type ActionEnv, type ActionRequest, type Ctx, type Draft, type PlanResult,
 } from '@/lib/ai/actionCore';
 import { RECORD_PLANNERS, RECORD_TOOLS } from '@/lib/ai/actions-records';
@@ -38,7 +40,7 @@ import type { Funding, FundingParticipant, Loan, Split, Transaction } from '@/ty
 export const ACTION_TOOLS = [
   {
     name: 'add_transaction',
-    description: 'Record a new expense or income ("I spent $24 on lunch with Chase").',
+    description: 'Record a new expense or income ("I spent $24 on lunch with Chase"). One purchase paid with several accounts ("$60 dinner, half cash half card") is one call with payments.',
     input_schema: {
       type: 'object',
       properties: {
@@ -46,12 +48,13 @@ export const ACTION_TOOLS = [
         amount: { type: 'number', description: 'Positive USD amount.' },
         description: { type: 'string' },
         category: { type: 'string', description: 'One of the categories from accounts_and_tabs; default Other / Other Income.' },
-        account: ACCOUNT('Account paid with / received into'),
+        account: ACCOUNT('Account paid with / received into; required unless payments is given'),
+        payments: PAYMENTS,
         date: DATE,
         tags: { type: 'array', items: { type: 'string' } },
         confirm_first: CONFIRM_FIRST,
       },
-      required: ['type', 'amount', 'description', 'account'],
+      required: ['type', 'amount', 'description'],
     },
   },
   {
@@ -72,7 +75,7 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'edit_transaction',
-    description: 'Change one existing transaction by its id (from find_transactions, rows whose editWith is edit_transaction). Only the given fields change. For the category of several rows use bulk_edit_category once.',
+    description: 'Change one existing transaction by its id (from find_transactions, rows whose editWith is edit_transaction). Only the given fields change. An expense paid with several accounts (paidWith) is changed as one: amount is its full amount, account makes one account pay all of it, payments sets who pays what. For the category of several rows use bulk_edit_category once.',
     input_schema: {
       type: 'object',
       properties: {
@@ -82,6 +85,7 @@ export const ACTION_TOOLS = [
         category: { type: 'string' },
         date: DATE,
         account: ACCOUNT('New account (income/expense only)'),
+        payments: PAYMENTS,
         confirm_first: CONFIRM_FIRST,
       },
       required: ['id'],
@@ -89,7 +93,7 @@ export const ACTION_TOOLS = [
   },
   {
     name: 'delete_transaction',
-    description: 'Delete one transaction by its id (from find_transactions); its balance effect is reversed. Always waits for OK.',
+    description: 'Delete one transaction by its id (from find_transactions); its balance effect is reversed. An expense paid with several accounts is deleted as a whole. Always waits for OK.',
     input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
   {
@@ -102,6 +106,7 @@ export const ACTION_TOOLS = [
         amount: { type: 'number' },
         description: { type: 'string' },
         account: ACCOUNT('Account or card it was paid with (real pools default to the pool account)'),
+        payments: PAYMENTS,
         my_share: { type: 'number', description: 'The user\'s own part; default equal share (open tab) or 0 (other tabs).' },
         shares: SHARES,
         category: { type: 'string', description: 'Default: the tab\'s default category, else Other.' },
@@ -198,12 +203,12 @@ export const isActionTool = (name: unknown): name is string => typeof name === '
 // planning the same thing twice over the same data gives the same fingerprint and
 // any change to the data in between gives a different one.
 
-const GEN_ID = /^(oneoff:)?\d{13}_[a-z0-9]{1,9}$/; // "oneoff:" = a new split group
+const GEN_ID = /^(oneoff:|tab:)?\d{13}_[a-z0-9]{1,9}$/; // "oneoff:" = a new split group, "tab:" = a tab spending paid with several accounts
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
 
 function knownStrings(env: ActionEnv): Set<string> {
   const s = new Set<string>();
-  for (const tx of env.data.transactions) { s.add(tx.id); if (tx.createdAt) s.add(tx.createdAt); }
+  for (const tx of env.data.transactions) { s.add(tx.id); if (tx.createdAt) s.add(tx.createdAt); if (tx.splitGroupId) s.add(tx.splitGroupId); }
   for (const a of env.data.accounts) s.add(a.id);
   for (const f of env.fundings) {
     s.add(f.id);
@@ -277,16 +282,18 @@ function addTransaction(c: Ctx, i: Record<string, unknown>): Draft {
   const amount = amountOf(i.amount);
   const description = str(i.description, 100);
   if (!description) throw new PlanError('description is required');
-  const account = accountOf(c, i.account);
+  const payments = paymentsIn(c, i.payments, amount);
+  if (payments && type === 'income') throw new PlanError('payments is only for expenses; add income once per account');
+  const account = payments ? '' : accountOf(c, i.account).id;
   const category = categoryOf(c.env, type, i.category);
   const date = dateOf(i.date, c.env);
   const tags = Array.isArray(i.tags) ? i.tags.map((x) => str(x, 30)).filter(Boolean).slice(0, 8) : [];
-  const tx: Transaction = { id: generateId(), date, description, amount, type, category, account: account.id, createdAt: new Date().toISOString(), ...(tags.length ? { tags } : {}) };
+  const base = { date, description, type, category, createdAt: new Date().toISOString(), ...(tags.length ? { tags } : {}) } as const;
   return {
     title: c.tr(type === 'expense' ? 'nova.titleAddExpense' : 'nova.titleAddIncome'),
-    lines: [c.tr('nova.lineTx', { amount: c.money(amount), desc: description, category, account: account.name, date })],
-    risky: false,
-    request: { method: 'POST', path: '/api/transactions', body: tx },
+    lines: [c.tr('nova.lineTx', { amount: c.money(amount), desc: description, category, account: payments ? paidText(c, payments) : c.acct(account), date })],
+    risky: !!payments,
+    request: post('/api/transactions', payments ? { splits: buildPaymentTxs(base, payments, generateId(), generateId) } : ({ id: generateId(), ...base, amount, account } satisfies Transaction)),
   };
 }
 
@@ -330,12 +337,23 @@ function txById(c: Ctx, id: unknown): Transaction {
   return tx;
 }
 
+/** `tx` with the other parts of the same payment, when several accounts paid for it. */
+function wholePayment(c: Ctx, tx: Transaction): Transaction[] {
+  if (!tx.splitGroupId) return [tx];
+  const rows = c.env.data.transactions.filter((x) => x.splitGroupId === tx.splitGroupId);
+  return paidWithSeveral(rows) ? rows : [tx]; // one account = split into categories: each row stands alone
+}
+
 function editTransaction(c: Ctx, i: Record<string, unknown>): Draft {
   const original = txById(c, i.id);
-  const updated: Transaction = { ...original };
-  const lines: string[] = [c.tr('nova.lineTx', { amount: c.money(original.amount), desc: original.description, category: original.category, account: c.acct(original.account), date: original.date })];
+  const rows = wholePayment(c, original);
+  if (rows.length > 1 && !paymentGroupOf(original, rows)) throw new PlanError('this is one part of a loan payment made from several accounts, so it can\'t be changed on its own; delete_transaction removes the whole payment, then record it again with pay_bill');
+  const total = roundCents(rows.reduce((s, x) => s + x.amount, 0));
+  const before: PaymentPart[] = rows.map((x) => ({ account: x.account, amount: x.amount }));
+  const updated: Transaction = { ...original, amount: total };
+  const lines: string[] = [c.tr('nova.lineTx', { amount: c.money(total), desc: original.description, category: original.category, account: paidText(c, before), date: original.date })];
   const change = (field: string, from: string, to: string) => lines.push(c.tr('nova.lineChange', { field: c.tr(`nova.field.${field}`), from, to }));
-  if (i.amount != null) { updated.amount = amountOf(i.amount); change('amount', c.money(original.amount), c.money(updated.amount)); }
+  if (i.amount != null) { updated.amount = amountOf(i.amount); change('amount', c.money(total), c.money(updated.amount)); }
   if (str(i.description)) { updated.description = str(i.description, 100); change('description', original.description, updated.description); }
   if (str(i.category)) {
     if (original.type === 'transfer') throw new PlanError('a transfer has no category to change');
@@ -343,27 +361,49 @@ function editTransaction(c: Ctx, i: Record<string, unknown>): Draft {
     change('category', original.category, updated.category);
   }
   if (i.date != null && i.date !== '') { updated.date = dateOf(i.date, c.env); change('date', original.date, updated.date); }
-  if (str(i.account)) {
+  const several = paymentsIn(c, i.payments, updated.amount);
+  if (several && original.type !== 'expense') throw new PlanError('only an expense can be paid with several accounts');
+  if (several && rows.length === 1 && original.splitGroupId) throw new PlanError('this row is one part of an expense that is split into categories, so it can\'t be paid with several accounts');
+  if (!several && str(i.account)) {
     if (original.type === 'transfer') throw new PlanError('change a transfer\'s accounts by deleting it and adding a new one');
     updated.account = accountOf(c, i.account).id;
-    change('account', c.acct(original.account), c.acct(updated.account));
   }
+  const after = several ?? (str(i.account) || rows.length === 1 ? [{ account: updated.account, amount: updated.amount }] : scalePayments(before, updated.amount));
+  if (several || str(i.account) || (rows.length > 1 && !samePayments(before, after))) change('account', paidText(c, before), paidText(c, after));
   if (lines.length === 1) throw new PlanError('nothing to change');
+  const title = c.tr('nova.titleEdit');
+  if (rows.length > 1 || after.length > 1) {
+    // Several accounts before or after: the old rows are replaced as one.
+    const { id, amount, splitGroupId, ...base } = updated;
+    const splits = after.length > 1 ? buildPaymentTxs(base, after, generateId(), generateId) : [{ ...base, id: generateId(), amount, account: after[0].account }];
+    return { title, lines, risky: true, request: post('/api/transactions', { splits, ...(rows.length > 1 ? { replaceGroupId: splitGroupId } : { replaceId: id }) }), guard: rows };
+  }
   // Moving a row to another account touches two balances → wait for OK.
-  return { title: c.tr('nova.titleEdit'), lines, risky: updated.account !== original.account, request: { method: 'PUT', path: '/api/transactions', body: { original, updated } } };
+  return { title, lines, risky: updated.account !== original.account, request: { method: 'PUT', path: '/api/transactions', body: { original, updated } } };
 }
 
 function deleteTransaction(c: Ctx, i: Record<string, unknown>): Draft {
   const tx = txById(c, i.id);
-  const lines = [c.tr('nova.lineTx', { amount: c.money(tx.amount), desc: tx.description, category: tx.category, account: c.acct(tx.account || tx.toAccount || ''), date: tx.date })];
-  return { title: c.tr('nova.titleDelete'), lines, risky: true, request: { method: 'DELETE', path: '/api/transactions', body: { id: tx.id } }, guard: tx };
+  const rows = wholePayment(c, tx);
+  const title = c.tr('nova.titleDelete');
+  const parts = (xs: Transaction[]) => xs.map((x) => ({ account: x.account || x.toAccount || '', amount: x.amount }));
+  if (rows.length > 1) {
+    // One line per kind of row: a loan payment has interest and principal.
+    const kinds = new Map<string, Transaction[]>();
+    for (const x of rows) kinds.set(`${x.type}\n${x.category}`, [...(kinds.get(`${x.type}\n${x.category}`) ?? []), x]);
+    const lines = [...kinds.values()].map((xs) => c.tr('nova.lineTx', { amount: c.money(roundCents(xs.reduce((s, x) => s + x.amount, 0))), desc: xs[0].description, category: xs[0].category, account: paidText(c, parts(xs)), date: xs[0].date }));
+    return { title, lines, risky: true, request: send('DELETE', '/api/transactions', { groupId: tx.splitGroupId }), guard: rows };
+  }
+  const lines = [c.tr('nova.lineTx', { amount: c.money(tx.amount), desc: tx.description, category: tx.category, account: paidText(c, parts(rows)), date: tx.date })];
+  return { title, lines, risky: true, request: { method: 'DELETE', path: '/api/transactions', body: { id: tx.id } }, guard: tx };
 }
 
 function tabSpend(c: Ctx, i: Record<string, unknown>): Draft {
   const f = tabOf(c, i.tab);
   const amount = amountOf(i.amount);
   const real = isRealPool(f);
-  const account = i.account == null || i.account === ''
+  const several = paymentsIn(c, i.payments, amount);
+  const account = several ? c.env.data.accounts.find((a) => a.id === several[0].account) : i.account == null || i.account === ''
     ? (real && f.poolAccountId ? c.env.data.accounts.find((a) => a.id === f.poolAccountId) : undefined)
     : accountOf(c, i.account);
   if (!account) throw new PlanError('which account or card was it paid with?', c.env.data.accounts.filter((a) => a.type !== 'pool').map((a) => a.name));
@@ -371,8 +411,9 @@ function tabSpend(c: Ctx, i: Record<string, unknown>): Draft {
   const date = dateOf(i.date, c.env);
   const description = str(i.description, 100) || c.tr('funding.spendDefault', { desc: f.description });
   const category = has(i.category) || !f.defaultCategory ? categoryOf(c.env, 'expense', i.category) : f.defaultCategory;
-  const { funding, addTxs, removeTxIds } = planSpendAdd(f, { amount, mine, account: account.id, description, date, category, otherShares });
-  const lines = [c.tr('nova.lineSpend', { amount: c.money(amount), desc: description, account: account.name, date, mine: c.money(mine) })];
+  const { funding, addTxs, removeTxIds } = planSpendAdd(f, { amount, mine, account: account.id, payments: several ?? undefined, description, date, category, otherShares });
+  const paid = several ?? [{ account: account.id, amount }];
+  const lines = [c.tr('nova.lineSpend', { amount: c.money(amount), desc: description, account: paidText(c, paid), date, mine: c.money(mine) })];
   if (mine > 0) lines.push(c.tr('nova.lineKV', { field: c.tr('nova.field.category'), value: category }));
   if (f.autoSplit) {
     const others = f.participants.filter((p) => !p.isMe);
@@ -381,7 +422,7 @@ function tabSpend(c: Ctx, i: Record<string, unknown>): Draft {
   }
   // The same spending already in the tab means this card was saved before: confirming it again is refused.
   const same = groupFundingSpends(f.spendTxIds, c.env.data.transactions)
-    .filter((s) => s.amount === amount && s.description === description && s.date === date && s.chargedAccount === account.id).length;
+    .filter((s) => s.amount === amount && s.description === description && s.date === date && samePayments(spendPayments(s), paid)).length;
   return {
     title: c.tr('nova.titleTabSpend', { tab: f.description }), lines, risky: true,
     request: { method: 'POST', path: '/api/funding', body: { funding, addTxs, removeTxIds } }, base: { funding: f }, guard: { same },
@@ -546,7 +587,7 @@ function tabReimburse(c: Ctx, i: Record<string, unknown>): Draft {
   const chosen = i.all === true ? spends : [...new Set(ids.map((id) => {
     const s = spends.find((x) => x.txIds.includes(id));
     if (!s) throw new PlanError(`no spending with id ${id} in this tab; look it up with accounts_and_tabs`);
-    if (s.chargedAccount === f.poolAccountId) throw new PlanError(`"${s.description}" was paid from the pool's own account, so there is nothing to reimburse`);
+    if (spendPayments(s).every((p) => p.account === f.poolAccountId)) throw new PlanError(`"${s.description}" was paid from the pool's own account, so there is nothing to reimburse`);
     return s;
   }))];
   if (!chosen.some((s) => needsReimbursement(f, s))) throw new PlanError('nothing to do: none of these spendings is owed back (already reimbursed, or paid from the pool itself)');

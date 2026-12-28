@@ -12,6 +12,8 @@ import { Modal } from '@/components/ui/Modal';
 import { FormFill, orBlank } from '@/components/FormFill';
 import { Suggestions } from '@/components/Suggestions';
 import { useSuggestionDismissals } from '@/hooks/useSuggestionDismissals';
+import { PaymentSplit } from '@/components/PaymentSplit';
+import { buildPaymentTxs, payRowsWith, resolvePayments, payShares, type PaymentRow } from '@/lib/paymentSplit';
 import { findPaidBills } from '@/lib/suggestions';
 import { hasUnadded, mergePeople } from '@/lib/formFill';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
@@ -296,6 +298,8 @@ export default function BillsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const [payBill, setPayBill] = useState<Bill | null>(null);
+  // Paid with several accounts; null = just `payForm.account`.
+  const [payWith, setPayWith] = useState<PaymentRow[] | null>(null);
   const [payForm, setPayForm] = useState({ description: '', date: today(), amount: '', account: '', category: '' });
   const [paying, setPaying] = useState(false);
   // Loan-style "record payment" for an "owed to you" split — paybackFor is the
@@ -462,6 +466,7 @@ export default function BillsPage() {
     // split vs. unsplit). Single source of truth — see defaultBillPaymentAmount.
     const payAmount = defaultBillPaymentAmount(bill);
     setPayBill(bill);
+    setPayWith(null);
     setPayForm({ description: defaults.description, date: defaults.date, amount: String(payAmount), account: defaults.account, category: defaults.category });
   }
 
@@ -488,21 +493,27 @@ export default function BillsPage() {
     // Badge/notification invalidation: handled by the global write-guard (lib/client/store).
   }
 
+  // The accounts pay the whole bill: the amount in the form, plus the other people's parts
+  // when it holds only the user's own share (a loan payment already includes them).
+  const payTotal = roundCents((parseFloat(payForm.amount) || 0) + (payBill && !payBill.loanAccountId ? billParticipants(payBill).reduce((s, p) => s + (p.amount > 0 && contacts.some((c) => c.id === p.contactId) ? p.amount : 0), 0) : 0));
+  const paid = payWith ? resolvePayments(payTotal, payWith) : null;
+
   async function handleRecordPayment() {
-    if (!payBill) return;
+    if (!payBill || paid?.issue) return;
 
     // Loan-linked bill → pay down the loan instead of logging a plain expense.
     // The payment is split into interest (an expense) + principal (a transfer into
     // the loan that lowers its balance). See buildLoanPaymentTxs.
     if (payBill.loanAccountId) {
       const loan = accounts.find((a) => a.id === payBill.loanAccountId);
-      const from = payForm.account || loan?.paymentAccountId || '';
+      const from = paid?.parts[0].account || payForm.account || loan?.paymentAccountId || '';
       const amount = parseFloat(payForm.amount) || 0;
       if (!loan) { toast(t('bills.loanMissing'), 'error'); return; }
       if (!from) { toast(t('bills.loanNeedsAccount'), 'error'); return; }
       if (!(amount > 0)) return;
       setPaying(true);
-      const txs = buildLoanPaymentTxs(from, loan.id, Math.max(0, loan.balance), loan.apr ?? 0, amount, payForm.description, payForm.category, payForm.date);
+      const oneAccount = buildLoanPaymentTxs(from, loan.id, Math.max(0, loan.balance), loan.apr ?? 0, amount, payForm.description, payForm.category, payForm.date);
+      const txs = paid ? payRowsWith(oneAccount, paid.parts, generateId(), generateId) : oneAccount;
       // Build split receivables — the loan txs already drain the full amount from
       // the account, so no cashOut fronting transfer is needed; only owed-to-you records.
       const loanSplits: Split[] = billParticipants(payBill).flatMap((part) => {
@@ -516,7 +527,7 @@ export default function BillsPage() {
           contactName: contact.name,
           amount: part.amount,
           category: payForm.category,
-          account: payForm.account,
+          account: paid ? from : payForm.account,
           date: payForm.date,
           settled: false,
           settledDate: '',
@@ -527,8 +538,8 @@ export default function BillsPage() {
         }];
       });
       try {
-        for (const tx of txs) {
-          const res = await fetch('/api/transactions', { method: 'POST', body: JSON.stringify(tx), headers: { 'Content-Type': 'application/json' } });
+        for (const body of paid ? [{ splits: txs }] : txs) {
+          const res = await fetch('/api/transactions', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
           if (!res.ok) throw new Error();
         }
         await advanceBillDue(payBill, amount);
@@ -570,12 +581,16 @@ export default function BillsPage() {
     // bundled with the split so the balance moves atomically; with no account it
     // stays a note-only receivable. All splits share the payBill.id + date so
     // they collapse into one group (see groupSplits).
+    // Paid with several accounts: each person's share comes from one account when it fits,
+    // the user's own share from what is left. A share that two accounts paid for becomes two records, so each
+    // payback goes to the account it came from.
     const newSplits: { split: Split; tx: Transaction | null }[] = [];
-    for (const part of billParticipants(payBill)) {
-      const contact = contacts.find((c) => c.id === part.contactId);
-      if (!contact || part.amount <= 0) continue;
-      const frontedTx = payForm.account
-        ? buildSplitTx('cashOut', part.amount, payForm.account, t('bills.txFronted', { name: contact.name, bill: payBill.name }), payForm.date)
+    const sharers = billParticipants(payBill).filter((p) => p.amount > 0 && contacts.some((c) => c.id === p.contactId));
+    const { mine, others: theirs } = payShares(tx.amount, sharers.map((p) => p.amount), paid?.parts ?? []);
+    for (const part of sharers.flatMap((p, i) => (paid ? theirs[i].map((x) => ({ ...p, ...x })) : [{ ...p, account: payForm.account }]))) {
+      const contact = contacts.find((c) => c.id === part.contactId)!;
+      const frontedTx = part.account
+        ? buildSplitTx('cashOut', part.amount, part.account, t('bills.txFronted', { name: contact.name, bill: payBill.name }), payForm.date)
         : null;
       newSplits.push({
         split: {
@@ -586,7 +601,7 @@ export default function BillsPage() {
           contactName: contact.name,
           amount: part.amount,
           category: payForm.category,
-          account: payForm.account,
+          account: part.account,
           date: payForm.date,
           settled: false,
           settledDate: '',
@@ -601,7 +616,8 @@ export default function BillsPage() {
     try {
       // Confirm the expense wrote before creating the split records, otherwise a
       // failed transaction would leave orphaned "owed to you" entries.
-      const txPromise = fetch('/api/transactions', { method: 'POST', body: JSON.stringify(tx), headers: { 'Content-Type': 'application/json' } });
+      const ownRows = paid && mine.length > 1 ? { splits: buildPaymentTxs(tx, mine, generateId(), generateId) } : { ...tx, account: mine[0]?.account ?? tx.account };
+      const txPromise = fetch('/api/transactions', { method: 'POST', body: JSON.stringify(ownRows), headers: { 'Content-Type': 'application/json' } });
       const advancePromise = advanceBillDue(payBill, tx.amount);
       const txRes = await txPromise;
       await advancePromise;
@@ -616,7 +632,7 @@ export default function BillsPage() {
         });
         if (!sRes.ok) throw new Error();
       }
-      upsertTemplate({ id: generateId(), description: tx.description, amount: tx.amount, type: 'expense', category: tx.category, account: tx.account });
+      if (!paid) upsertTemplate({ id: generateId(), description: tx.description, amount: tx.amount, type: 'expense', category: tx.category, account: tx.account });
       if (newSplits.length > 0) {
         setSplits((prev) => [...newSplits.map((s) => s.split), ...prev]);
         const totalOwedNow = newSplits.reduce((s, x) => s + x.split.amount, 0);
@@ -1025,9 +1041,18 @@ export default function BillsPage() {
             <Input label={t('common.amountUsd')} type="number" min="0" step="0.01" value={payForm.amount} onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))} />
             <Input label={t('common.date')} type="date" value={payForm.date} onChange={(e) => setPayForm((f) => ({ ...f, date: e.target.value }))} />
           </div>
-          {accounts.length > 0 && (
-            <Select label={t('bills.payFromAccount')} value={payForm.account} options={[{ value: '', label: t('common.selectPlaceholder') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }))]} onChange={(e) => setPayForm((f) => ({ ...f, account: e.target.value }))} />
-          )}
+          {accounts.length > 0 && (() => {
+            const payFrom = accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }));
+            return (
+              <div className="space-y-1.5">
+                {!payWith && <Select label={t('bills.payFromAccount')} value={payForm.account} options={[{ value: '', label: t('common.selectPlaceholder') }, ...payFrom]} onChange={(e) => setPayForm((f) => ({ ...f, account: e.target.value }))} />}
+                <PaymentSplit
+                  rows={payWith} total={payTotal} account={payForm.account} accounts={payFrom}
+                  onChange={(rows, account) => { setPayWith(rows); if (account !== undefined) setPayForm((f) => ({ ...f, account })); }}
+                />
+              </div>
+            );
+          })()}
           {payBill && billParticipants(payBill).length > 0 ? (
             <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-2xl bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-100 dark:border-emerald-800/50">
               <HandCoins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
@@ -1049,7 +1074,7 @@ export default function BillsPage() {
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
           <div className="flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={handleSkipPayment} disabled={paying}>{t('common.skip')}</Button>
-            <Button className="flex-1 shadow-sm" onClick={handleRecordPayment} disabled={paying || !payForm.amount}>
+            <Button className="flex-1 shadow-sm" onClick={handleRecordPayment} disabled={paying || !payForm.amount || !!paid?.issue}>
               {paying ? t('bills.recording') : t('bills.recordPayment')}
             </Button>
           </div>
