@@ -28,7 +28,7 @@ import {
   totalRepaid, isFullySettled,
   isRealPool, buildPoolContributionTx, participantsFromContributions, contributionsTotal, poolProgress,
   repointRealPoolAccount, planVirtualPoolEdit, buildPoolActivity, referencedTxIds,
-  spendReimbursement, needsReimbursement, owedBackTotal, markReimbursed, undoReimbursement,
+  spendReimbursements, owedBackParts, needsReimbursement, owedBackTotal, markReimbursed, undoReimbursement,
   type FundingSpend, type FundingActivity, type SpendInput,
 } from '@/lib/funding';
 import { applyTransactionToBalances } from '@/lib/calculations';
@@ -407,10 +407,11 @@ export default function FundingPage() {
     await persist(updated, addTxs, [], moveMoney ? 'funding.reimbursed' : 'funding.reimburseMarked');
   }
 
-  async function undoReimburse(f: Funding, r: FundingReimbursement) {
-    const message = r.noTransfer ? t('funding.confirmUndoMarked') : t('funding.confirmUndoReimburse', { to: accountName(r.account) });
+  async function undoReimburse(f: Funding, paybacks: FundingReimbursement[]) {
+    const moved = paybacks.filter((r) => !r.noTransfer);
+    const message = !moved.length ? t('funding.confirmUndoMarked') : t('funding.confirmUndoReimburse', { to: moved.map((r) => accountName(r.account)).join(', ') });
     if (!(await askConfirm(message))) return;
-    const { funding: updated, removeTxIds } = undoReimbursement(f, r);
+    const { funding: updated, removeTxIds } = undoReimbursement(f, ...paybacks);
     setFundings((prev) => prev.map((x) => x.id === updated.id ? updated : x));
     await persist(updated, [], removeTxIds, 'funding.reimburseUndone');
   }
@@ -933,22 +934,23 @@ export default function FundingPage() {
                         )}
                       </div>
                       <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                        {t('funding.chargedTo', { account: accountName(s.chargedAccount) })}{s.myShare > 0 ? ` · ${t('funding.yourShareOf', { amount: formatCurrency(s.myShare) })}` : ''} · {formatDate(s.date, lang)}
+                        {t('funding.chargedTo', { account: s.payments ? s.payments.map((p) => `${accountName(p.account)} ${formatCurrency(p.amount)}`).join(' + ') : accountName(s.chargedAccount) })}{s.myShare > 0 ? ` · ${t('funding.yourShareOf', { amount: formatCurrency(s.myShare) })}` : ''} · {formatDate(s.date, lang)}
                       </p>
                       {(() => {
-                        const payback = spendReimbursement(f, s.key);
-                        if (payback) {
+                        const paybacks = spendReimbursements(f, s.key);
+                        const payback = paybacks[0];
+                        if (payback && !needsReimbursement(f, s)) {
                           return (
                             <p className="flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                              {t(payback.noTransfer ? 'funding.reimbursedMarkedOn' : 'funding.reimbursedOn', { account: accountName(payback.account), date: formatDate(payback.date, lang) })}
-                              <button onClick={() => undoReimburse(f, payback)} className="hit-area text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1 rounded-lg" aria-label={t('funding.undoReimburse')} title={t('funding.undoReimburse')}><Undo2 className="w-3.5 h-3.5" /></button>
+                              {t(payback.noTransfer ? 'funding.reimbursedMarkedOn' : 'funding.reimbursedOn', { account: paybacks.map((r) => accountName(r.account)).join(', '), date: formatDate(payback.date, lang) })}
+                              <button onClick={() => undoReimburse(f, paybacks)} className="hit-area text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1 rounded-lg" aria-label={t('funding.undoReimburse')} title={t('funding.undoReimburse')}><Undo2 className="w-3.5 h-3.5" /></button>
                             </p>
                           );
                         }
                         if (!needsReimbursement(f, s)) return null;
                         return (
                           <div className="flex flex-wrap items-center gap-2 mt-1">
-                            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 wrap-anywhere">{t('funding.owedBackTo', { account: accountName(s.chargedAccount) })}</p>
+                            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 wrap-anywhere">{t('funding.owedBackTo', { account: owedBackParts(f, s).map((p) => (s.payments ? `${accountName(p.account)} ${formatCurrency(p.amount)}` : accountName(p.account))).join(', ') })}</p>
                             <Button variant="secondary" size="sm" className={EMERALD_BTN} onClick={() => setReimburseFor({ pool: f, spends: [s] })} disabled={saving}>
                               <HandCoins className="w-4 h-4" />{t('funding.reimburse')}
                             </Button>
@@ -1415,7 +1417,7 @@ export default function FundingPage() {
         {reimburseFor && (() => {
           const { pool, spends } = reimburseFor;
           const total = formatCurrency(owedBackTotal(pool, spends));
-          const to = [...new Set(spends.map((s) => accountName(s.chargedAccount)))].join(', ');
+          const to = [...new Set(spends.flatMap((s) => owedBackParts(pool, s)).map((p) => accountName(p.account)))].join(', ');
           const from = accountName(pool.poolAccountId ?? '');
           const choice = 'w-full text-left rounded-2xl border border-slate-200 dark:border-slate-700 p-4 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors';
           return (

@@ -6,6 +6,7 @@ import { applyTransactionToBalances } from '@/lib/calculations';
 import { syncFundingTxAmount, syncFundingTxRemoval, FUNDING_REIMBURSE_CATEGORY } from '@/lib/funding';
 import { syncLoanTxAmount, syncLoanTxRemoval } from '@/lib/loans';
 import { syncSplitTxAmount, syncSplitTxRemoval } from '@/lib/splits';
+import { isTabGroup, paidWithSeveral } from '@/lib/paymentSplit';
 import type { Account, Transaction } from '@/types';
 
 // GET /api/transactions            → the whole ledger (default).
@@ -105,6 +106,8 @@ async function reconcileLinkedRecords(
 // or an existing group (`replaceGroupId`, when editing a split).
 type SplitPostBody = { splits: Transaction[]; replaceId?: string; replaceGroupId?: string };
 
+const ownedByTab = () => NextResponse.json({ error: 'group_tab' }, { status: 409 });
+
 function isSplitPost(b: unknown): b is SplitPostBody {
   return !!b && typeof b === 'object' && Array.isArray((b as SplitPostBody).splits);
 }
@@ -114,6 +117,10 @@ export const POST = withSession(async ({ accessToken, spreadsheetId, req }) => {
 
   if (isSplitPost(body)) {
     const { splits, replaceId, replaceGroupId } = body;
+    // A group tab's spending can only be changed through the tab: replacing its rows here
+    // would leave the tab without them. Checked before anything is written.
+    if (isTabGroup(replaceGroupId) || (replaceId && paidWithSeveral(splits)
+      && (await getFundings(accessToken, spreadsheetId)).some((f) => f.spendTxIds.includes(replaceId)))) return ownedByTab();
     const accounts = await getAccounts(accessToken, spreadsheetId);
     let working: Account[] = accounts;
 
@@ -177,6 +184,7 @@ export const PUT = withSession(async ({ accessToken, spreadsheetId, req }) => {
 
 export const DELETE = withSession(async ({ accessToken, spreadsheetId, req }) => {
   const { id, groupId }: { id?: string; groupId?: string } = await req.json();
+  if (isTabGroup(groupId)) return ownedByTab();
 
   const [transactions, accounts] = await Promise.all([
     getTransactions(accessToken, spreadsheetId),

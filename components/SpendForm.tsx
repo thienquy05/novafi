@@ -2,12 +2,14 @@
 import { useState } from 'react';
 import { AlertTriangle, Check, Pencil } from 'lucide-react';
 import { BillCalculator, PersonDot } from '@/components/BillCalculator';
+import { PaymentSplit } from '@/components/PaymentSplit';
 import { SmartFill } from '@/components/SmartFill';
 import { Button } from '@/components/ui/Button';
 import { CompactInput, CompactSelect, Segmented } from '@/components/ui/CompactField';
 import { amountText, calcBill, emptyBill, typedNumber, type Bill } from '@/lib/billSplit';
 import { roundCents } from '@/lib/calculations';
-import { defaultMyShare, fillShares, hasCustomShares, isRealPool, poolRemaining, shareKey, spendOtherShares, splitCents, type FundingSpend, type SpendInput } from '@/lib/funding';
+import { defaultMyShare, fillShares, hasCustomShares, isRealPool, poolRemaining, shareKey, spendOtherShares, spendPayments, splitCents, type FundingSpend, type SpendInput } from '@/lib/funding';
+import { paymentRows, resolvePayments, samePayments, type PaymentRow } from '@/lib/paymentSplit';
 import { useTranslation } from '@/lib/i18n/context';
 import type { BillFill } from '@/lib/smartFill';
 import { cn, formatCurrency, formatDate, generateId, today } from '@/lib/utils';
@@ -62,6 +64,8 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
   }));
   const [amount, setAmount] = useState(initial.amount);
   const [account, setAccount] = useState(initial.account);
+  // Paid with several accounts; null = just `account`.
+  const [payments, setPayments] = useState<PaymentRow[] | null>(() => (spend?.payments ? paymentRows(spend.payments, generateId) : null));
   const [category, setCategory] = useState(initial.category);
   const [date, setDate] = useState(initial.date);
   const [note, setNote] = useState(initial.note);
@@ -72,7 +76,7 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
   const [bill, setBill] = useState<Bill>(() => emptyBill(people.filter((p) => p.inTab).map((p) => p.id)));
   const [needsTax, setNeedsTax] = useState(false);
   const [lastTax] = useState(() => (open ? taxRates()[tab.id] : undefined));
-  const [details, setDetails] = useState(!initial.account);
+  const [details, setDetails] = useState(!initial.account || !!spend?.payments);
   const [failed, setFailed] = useState(false);
 
   // ── Who pays what ──
@@ -91,13 +95,14 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
     else if (mode === 'items' && needsTax && !bill.tax && !bill.taxIncluded) problem = t('bill.taxMissing');
     else if (left) problem = t(mode === 'items' ? (left > 0 ? 'bill.itemsShort' : 'bill.itemsOver') : (left > 0 ? 'bill.left' : 'bill.over'), { amount: formatCurrency(Math.abs(left)), items: formatCurrency(billTotal) });
   } else if (open && mode === 'items' && result.unassigned > 0) problem = t('bill.unassigned', { amount: formatCurrency(result.unassigned) });
-  const canSave = !saving && total > 0 && !!account && !!date && !problem;
+  const paid = payments ? resolvePayments(total, payments) : null;
+  const canSave = !saving && total > 0 && (paid ? !paid.issue : !!account) && !!date && !problem;
 
   async function save() {
     if (!canSave) return;
     const myPart = open ? shares[0] : Math.min(roundCents(typedNumber(mine)), total);
     const partsChanged = open && (!before || !same(before, shares));
-    if (spend && !partsChanged && total === spend.amount && myPart === spend.myShare && account === initial.account && category === initial.category && date === initial.date && note.trim() === initial.note.trim()) {
+    if (spend && !partsChanged && total === spend.amount && myPart === spend.myShare && samePayments(paid?.parts ?? [{ account, amount: total }], spendPayments(spend)) && category === initial.category && date === initial.date && note.trim() === initial.note.trim()) {
       onClose(); // nothing changed: write nothing
       return;
     }
@@ -105,7 +110,7 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
     // A new equal spending needs no parts of its own; an edited one keeps its own unless they changed.
     const own = open && (spend ? partsChanged && (mode !== 'equal' || hasCustomShares(tab, spend.key)) : mode !== 'equal');
     const ok = await onSave({
-      amount: total, mine: myPart, account, category, date,
+      amount: total, mine: myPart, account: paid?.parts[0].account ?? account, ...(paid ? { payments: paid.parts } : {}), category, date,
       description: note.trim() || t('funding.spendDefault', { desc: tab.description }),
       ...(own ? { otherShares: shares.slice(1) } : {}),
     });
@@ -124,7 +129,7 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
     setBill({ ...rest, lines: lines.length ? lines.map((l) => ({ ...l, id: generateId(), people: l.people.map(idOf) })) : emptyBill(people.filter((p) => p.inTab).map((p) => p.id)).lines });
     setNeedsTax(b.needsTax);
     if (b.description) setNote(b.description);
-    if (b.account && accounts.some((a) => a.value === b.account)) setAccount(b.account);
+    if (b.account && accounts.some((a) => a.value === b.account)) { setAccount(b.account); setPayments(null); }
     if (b.category) setCategory(b.category);
     if (b.date) setDate(b.date);
   }
@@ -138,6 +143,7 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
   );
   const noteField = <CompactInput label={t('funding.noteOptional')} placeholder={t('funding.notePlaceholder')} value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} />;
   const accountField = <CompactSelect label={t('funding.chargeFrom')} value={account} options={account ? accounts : [{ value: '', label: t('common.selectPlaceholder') }, ...accounts]} onChange={(e) => setAccount(e.target.value)} />;
+  const splitField = <PaymentSplit className="col-span-2" rows={payments} total={total} account={account} accounts={accounts} onChange={(rows, one) => { setPayments(rows); if (one !== undefined) setAccount(one); }} />;
   const categoryField = <CompactSelect label={t('funding.spendCategory')} value={category} options={categories.some((c) => c.value === category) ? categories : [...categories, { value: category, label: category }]} onChange={(e) => setCategory(e.target.value)} />;
   const dateField = <CompactInput label={t('funding.date')} type="date" value={date} onChange={(e) => setDate(e.target.value)} />;
   const labelOf = (list: Option[], value: string) => list.find((x) => x.value === value)?.label ?? value;
@@ -163,7 +169,8 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
 
   if (!open) {
     const real = isRealPool(tab);
-    const charged = accounts.find((a) => a.value === account)?.label ?? account;
+    // The accounts the pool will owe: not its own.
+    const charged = (paid?.parts.map((p) => p.account) ?? [account]).filter((a) => a && a !== tab.poolAccountId).map((a) => labelOf(accounts, a)).join(', ');
     return (
       <>
         <div className="space-y-2.5 pt-1 pb-3">
@@ -176,8 +183,9 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
             <button type="button" onClick={() => { if (typed > 0) setMine(String(roundCents(typed / tab.participants.length))); }} className="h-9 px-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500">{t('funding.splitEqually', { n: tab.participants.length })}</button>
           )}
           <p className="ml-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">{t('funding.myShareHint')}</p>
-          {accountField}
-          {real && account && account !== tab.poolAccountId && <p className="ml-1 text-xs font-medium text-amber-700 dark:text-amber-400">{t('funding.owedBackHint', { account: charged, pool: labelOf(accounts, tab.poolAccountId ?? '') })}</p>}
+          {!payments && accountField}
+          {splitField}
+          {real && charged && <p className="ml-1 text-xs font-medium text-amber-700 dark:text-amber-400">{t('funding.owedBackHint', { account: charged, pool: labelOf(accounts, tab.poolAccountId ?? '') })}</p>}
           <div className="grid grid-cols-2 gap-2.5">{categoryField}{dateField}</div>
           {noteField}
         </div>
@@ -192,10 +200,10 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
         <div className="space-y-2 pb-2">
           <div className="grid grid-cols-2 gap-2">{amountField}{noteField}</div>
           {details ? (
-            <div className="grid grid-cols-2 gap-2.5">{accountField}{categoryField}<div className="col-span-2">{dateField}</div></div>
+            <div className="grid grid-cols-2 gap-2.5">{!payments && accountField}{categoryField}<div className={payments ? undefined : 'col-span-2'}>{dateField}</div>{splitField}</div>
           ) : (
             <button type="button" onClick={() => setDetails(true)} aria-label={t('bill.editDetails')} className="hit-area w-full h-8 px-3.5 flex items-center gap-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 text-xs font-bold text-slate-600 dark:text-slate-300 focus-visible:outline-2 focus-visible:outline-indigo-500">
-              <span className="min-w-0 truncate">{labelOf(accounts, account)}</span>
+              <span className="min-w-0 truncate">{payments ? payments.map((p) => labelOf(accounts, p.account)).join(' + ') : labelOf(accounts, account)}</span>
               <span className="shrink-0">· {labelOf(categories, category)} · {date === today() ? t('bill.today') : formatDate(date)}</span>
               <Pencil className="w-3.5 h-3.5 ml-auto shrink-0 text-slate-400" aria-hidden />
             </button>

@@ -6,6 +6,7 @@ import { after } from 'next/server';
 import { upsertNetWorthSnapshot, getSplits, getFundings } from '@/lib/sheets';
 import { getDashboardData, parseWriteVersion, WRITE_VERSION_COOKIE } from '@/lib/apiRoute';
 import { cachedOrFetch, CACHE_TTL } from '@/lib/cache';
+import { mergePaymentSplits } from '@/lib/paymentSplit';
 import { calcOwedToYou } from '@/lib/receivables';
 import { formatCurrency, formatDate, zonedNow, monthShort, formatMonthsCovered } from '@/lib/utils';
 import {
@@ -243,7 +244,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const overspent = leftToSpend < 0;
 
   // Recent transactions (last 6)
-  const recentTx = [...transactions]
+  const recentTx = [...mergePaymentSplits(transactions)]
     .sort((a, b) => {
       const dateCmp = b.date.localeCompare(a.date);
       if (dateCmp !== 0) return dateCmp;

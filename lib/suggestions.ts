@@ -1,6 +1,7 @@
 import { billParticipants, categorySpendInMonth, defaultBillPaymentAmount, denormalizeMonthlyBudget, monthKeysBefore, normalizeMonthlyBudget, sameMerchant } from '@/lib/calculations';
 import { fold } from '@/lib/ai/tools';
 import { OWNED_CATEGORIES } from '@/lib/ai/links';
+import { mergePaymentSplits } from '@/lib/paymentSplit';
 import type { Bill, Budget, Transaction } from '@/types';
 
 // One-tap suggestions, worked out from the user's own records on their device (no AI).
@@ -26,7 +27,7 @@ export function findCategoryFixes(transactions: Transaction[], categories: strin
   for (const [key, rows] of groups) {
     const other = rows.filter((x) => x.category === 'Other' && !skip.has(x.id));
     if (!other.length) continue;
-    const known = rows.filter((x) => x.category && x.category !== 'Other');
+    const known = mergePaymentSplits(rows).filter((x) => x.category && x.category !== 'Other');
     const counts = new Map<string, number>();
     for (const x of known) counts.set(x.category, (counts.get(x.category) ?? 0) + 1);
     const [category, n] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
@@ -50,10 +51,11 @@ export function findPaidBills(bills: Bill[], transactions: Transaction[], today:
     return x.type === 'expense' && !OWNED_CATEGORIES.has(x.category) && x.date <= today && sameMerchant(b.name, x.description)
       && Math.abs(x.amount - due) <= due * 0.05 + 0.001 && Math.abs(dayNumber(x.date) - dayNumber(b.nextDue)) <= 5;
   };
+  const purchases = mergePaymentSplits(transactions);
   const open = bills.filter((b) => b.isActive && b.frequency !== 'weekly' && isDate(b.nextDue) && b.amount > 0 && !b.loanAccountId && !billParticipants(b).length);
   const out: PaidBill[] = [];
   for (const bill of open) {
-    const hits = transactions.filter((x) => isDate(x.date) && fits(bill, x));
+    const hits = purchases.filter((x) => isDate(x.date) && fits(bill, x));
     if (hits.length !== 1 || open.some((b) => b !== bill && fits(b, hits[0]))) continue;
     out.push({ key: `bill:${bill.id}:${bill.nextDue}`, bill, tx: hits[0] });
   }

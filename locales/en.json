@@ -544,6 +544,28 @@
     "partTax": "{x} tax",
     "partTip": "{x} tip"
   },
+  "payment": {
+    "title": "Split payment",
+    "start": "Pay with more than one account",
+    "one": "Use one account",
+    "add": "Add an account",
+    "account": "Account {n}",
+    "amount": "Amount",
+    "remove": "Remove account {n}",
+    "hint": "Leave an amount empty for an equal part of what's left.",
+    "adds": "Adds up to {amount}",
+    "left": "{amount} left to assign",
+    "over": "{amount} more than the total",
+    "issue_total": "Type the total amount first",
+    "issue_account": "Choose every account",
+    "issue_same": "Each account can be used once",
+    "issue_zero": "Every account must pay something",
+    "paidWith": "Paid with {n} accounts",
+    "partOf": "Part of {total}",
+    "confirmDelete": "Delete this whole payment, on all its accounts?",
+    "tabLocked": "This belongs to a group tab. Change it on the Funding page.",
+    "linkedLocked": "This payment can't be edited here. Delete it and record it again."
+  },
   "transactions": {
     "title": "Transactions",
     "subtitle": "All income and expenses",

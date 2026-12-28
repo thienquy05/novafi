@@ -10,6 +10,7 @@ import {
 } from '@/lib/calculations';
 import { groupFundingSpends, hasCustomShares, isRealPool, needsReimbursement, owedBackTotal, participantOverpaid, participantOwed, participantRepaid, spendOtherShares, spendReimbursement } from '@/lib/funding';
 import type { FundingSpend } from '@/lib/funding';
+import { mergePaymentSplits } from '@/lib/paymentSplit';
 import { isOneOffSplit, splitRemaining } from '@/lib/splits';
 import { OWNED_CATEGORIES, buildLinks, type RowLink } from '@/lib/ai/links';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/types';
@@ -184,7 +185,7 @@ function topMerchants(env: ToolEnv, input: Record<string, unknown>) {
   const months = new Set(lastMonths(env.now, clamp(input.months, 1, 12, 3)));
   const limit = clamp(input.limit, 1, 20, 10);
   const byMerchant = new Map<string, { total: number; count: number }>();
-  for (const t of env.data.transactions) {
+  for (const t of mergePaymentSplits(env.data.transactions)) {
     if (t.type !== 'expense' || !months.has(t.date.slice(0, 7))) continue;
     const name = normalizeMerchant(t.description).slice(0, 40) || t.category.toLowerCase();
     const row = byMerchant.get(name) ?? { total: 0, count: 0 };

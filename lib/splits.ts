@@ -131,18 +131,22 @@ export type SplitGroupRequest = { method: 'POST' | 'PUT' | 'DELETE'; path: '/api
  * only when something it shows changed. Paybacks are never touched.
  */
 export function planSplitGroupEdit(e: SplitGroupEdit): SplitGroupRequest[] {
-  const { originals, members, description, date, account, category, myTx } = e;
+  const { originals, members, description, date, category, myTx } = e;
+  // A bill paid with several accounts has a different one per record. The form shows the
+  // first; while the user keeps that one, every record keeps its own.
+  const kept = e.account === originals[0]?.account;
   const requests: SplitGroupRequest[] = [];
   const mine = roundCents(e.myShare);
+  const myAccount = kept && myTx ? myTx.account : e.account;
   let myShareTxId = '';
   if (mine > 0 && myTx) {
     myShareTxId = myTx.id;
-    const updated: Transaction = { ...myTx, description, amount: mine, type: 'expense', category, account, date };
-    if (myTx.description !== description || roundCents(myTx.amount) !== mine || myTx.category !== category || myTx.account !== account || myTx.date !== date) {
+    const updated: Transaction = { ...myTx, description, amount: mine, type: 'expense', category, account: myAccount, date };
+    if (myTx.description !== description || roundCents(myTx.amount) !== mine || myTx.category !== category || myTx.account !== myAccount || myTx.date !== date) {
       requests.push({ method: 'PUT', path: '/api/transactions', body: { original: myTx, updated } });
     }
   } else if (mine > 0) {
-    const tx: Transaction = { id: generateId(), date, description, amount: mine, type: 'expense', category, account, createdAt: new Date().toISOString() };
+    const tx: Transaction = { id: generateId(), date, description, amount: mine, type: 'expense', category, account: myAccount, createdAt: new Date().toISOString() };
     myShareTxId = tx.id;
     requests.push({ method: 'POST', path: '/api/transactions', body: tx });
   } else if (myTx) {
@@ -153,6 +157,7 @@ export function planSplitGroupEdit(e: SplitGroupEdit): SplitGroupRequest[] {
   for (const m of members) {
     const amount = roundCents(m.amount);
     const orig = originals.find((o) => o.contactId === m.contactId && !used.has(o.id));
+    const account = kept && orig ? orig.account : e.account;
     const front = () => (account ? buildSplitTx('cashOut', amount, account, e.frontedDescription(m.name), date) : null);
     if (!orig) {
       const tx = front();

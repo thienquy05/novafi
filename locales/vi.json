@@ -544,6 +544,28 @@
     "partTax": "{x} thuế",
     "partTip": "{x} tip"
   },
+  "payment": {
+    "title": "Trả bằng nhiều tài khoản",
+    "start": "Trả bằng nhiều tài khoản",
+    "one": "Dùng một tài khoản",
+    "add": "Thêm tài khoản",
+    "account": "Tài khoản {n}",
+    "amount": "Số tiền",
+    "remove": "Bỏ tài khoản {n}",
+    "hint": "Để trống số tiền = phần đều của số còn lại.",
+    "adds": "Tổng khớp {amount}",
+    "left": "Còn {amount} chưa chia",
+    "over": "Nhiều hơn tổng {amount}",
+    "issue_total": "Nhập tổng số tiền trước",
+    "issue_account": "Chọn đủ các tài khoản",
+    "issue_same": "Mỗi tài khoản chỉ dùng một lần",
+    "issue_zero": "Tài khoản nào cũng phải trả một phần",
+    "paidWith": "Trả bằng {n} tài khoản",
+    "partOf": "Một phần của {total}",
+    "confirmDelete": "Xóa toàn bộ khoản này, trên tất cả các tài khoản?",
+    "tabLocked": "Khoản này thuộc một quỹ nhóm. Hãy sửa ở trang Quỹ chung.",
+    "linkedLocked": "Không thể sửa khoản này ở đây. Hãy xóa rồi ghi lại."
+  },
   "transactions": {
     "title": "Giao dịch",
     "subtitle": "Tất cả thu nhập và chi tiêu",

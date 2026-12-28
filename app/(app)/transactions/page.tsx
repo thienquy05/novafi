@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Plus, Search, Pencil, Download, Users, List, Bookmark, BookmarkCheck, ChevronDown, ChevronLeft, ChevronRight, X, Filter, ArrowLeftRight, HandCoins, ArrowUpRight, ArrowDownLeft, UserPlus, Trash2, Check, Archive, Split as SplitIcon } from 'lucide-react';
+import { Plus, Search, Pencil, Download, Users, List, Bookmark, BookmarkCheck, ChevronDown, ChevronLeft, ChevronRight, X, Filter, ArrowLeftRight, HandCoins, Wallet, ArrowUpRight, ArrowDownLeft, UserPlus, Trash2, Check, Archive, Split as SplitIcon } from 'lucide-react';
 import { LoadError } from '@/components/ui/LoadError';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { NovaTip } from '@/components/NovaTip';
@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
 import { FormFill, orBlank } from '@/components/FormFill';
 import { PastHint } from '@/components/PastHint';
+import { PaymentSplit } from '@/components/PaymentSplit';
 import { Suggestions } from '@/components/Suggestions';
 import { useSuggestionDismissals } from '@/hooks/useSuggestionDismissals';
 import { findCategoryFixes } from '@/lib/suggestions';
@@ -26,6 +27,7 @@ import { calcLoanRemaining } from '@/lib/calculations';
 import { peekCache, ensureResources } from '@/lib/client/store';
 import { buildSplitTx, groupSplits, isOneOffSplit, newOneOffGroupId, planSplitGroupEdit, resolveSplit, splitRemaining, type SplitGroup } from '@/lib/splits';
 import { validateSplit, buildSplitTransactions, groupLedgerItems, type SplitLine, type SplitGroupView } from '@/lib/tx-split';
+import { buildPaymentTxs, isPaymentSplit, isTabGroup, mergePaymentSplits, paidWithSeveral, paymentRows, paymentsOf, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
 import { motion, AnimatePresence } from 'framer-motion';
 import { EXPENSE_CATEGORIES } from '@/types';
 import type { Transaction, Account, Contact, Loan, Split } from '@/types';
@@ -194,6 +196,9 @@ export default function TransactionsPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [editTarget, setEditTarget] = useState<Transaction | null>(null);
+  // Paid with several accounts: the form's lines, and the rows being edited.
+  const [payments, setPayments] = useState<PaymentRow[] | null>(null);
+  const [editGroup, setEditGroup] = useState<Transaction[] | null>(null);
   const [loading, setLoading] = useState(() => peekCache(['transactions', 'accounts', 'loans', 'contacts', 'splits']) === null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
@@ -347,6 +352,13 @@ export default function TransactionsPage() {
     }
     return s;
   }, [loans, splits]);
+  // Purchases paid with several accounts, by group id: always every part, also when a
+  // filter shows only some of them.
+  const severalGroups = useMemo(() => {
+    const groups = new Map<string, Transaction[]>();
+    for (const tx of transactions) if (tx.splitGroupId) groups.set(tx.splitGroupId, [...(groups.get(tx.splitGroupId) ?? []), tx]);
+    return new Map([...groups].filter(([, rows]) => rows.length > 1 && paidWithSeveral(rows)));
+  }, [transactions]);
   const editManaged = !!editTarget && managedTxIds.has(editTarget.id);
 
   // One-tap fixes for expenses left in "Other" (worked out here, no AI).
@@ -470,17 +482,25 @@ export default function TransactionsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts, cardFilterQuery, draftAccountFilters]);
 
-  function openAdd() { setEditTarget(null); setForm(EMPTY_FORM); setCategoryPicked(false); setOpen(true); }
+  function openAdd() { setEditTarget(null); setEditGroup(null); setPayments(null); setForm(EMPTY_FORM); setCategoryPicked(false); setOpen(true); }
   function openEdit(tx: Transaction) {
+    // One part of a payment made with several accounts: the whole purchase opens.
+    const group = tx.splitGroupId ? severalGroups.get(tx.splitGroupId) : undefined;
+    if (group && !isPaymentSplit(group)) { toast(t(isTabGroup(tx.splitGroupId) ? 'payment.tabLocked' : 'payment.linkedLocked'), 'error'); return; }
+    const parts = group ? paymentsOf(group) : [];
+    if (group) tx = { ...group[0], amount: roundCents(group.reduce((s, x) => s + x.amount, 0)) };
     setEditTarget(tx);
+    setEditGroup(group ?? null);
+    setPayments(group ? paymentRows(parts, generateId) : null);
     setForm({ date: tx.date, description: tx.description, amount: String(tx.amount), type: tx.type, category: tx.category, account: tx.account, toAccount: tx.toAccount ?? '', tags: (tx.tags ?? []).join(', ') });
     setOpen(true);
   }
-  function closeModal() { setOpen(false); setEditTarget(null); setForm(EMPTY_FORM); }
+  function closeModal() { setOpen(false); setEditTarget(null); setEditGroup(null); setPayments(null); setForm(EMPTY_FORM); }
 
   function handleTypeChange(type: Transaction['type']) {
     const newCategory = type === 'expense' ? (expenseCategories[0] ?? 'Food') : type === 'income' ? (incomeCategories[0] ?? 'Paycheck') : 'Transfer';
     setForm((f) => ({ ...f, type, category: newCategory }));
+    if (type !== 'expense') setPayments(null);
   }
 
   function applyTemplate(tpl: Template) {
@@ -568,7 +588,12 @@ export default function TransactionsPage() {
     }
   }
 
+  // What several accounts pay for the expense in the form; null = one account pays all of it.
+  const paid = payments ? resolvePayments(parseFloat(form.amount) || 0, payments) : null;
+
   async function handleSave() {
+    if (paid?.issue) return;
+    if (paid || editGroup) return savePayments();
     setSaving(true);
     const amount = parseFloat(form.amount) || 0;
     const updated: Transaction = {
@@ -628,9 +653,48 @@ export default function TransactionsPage() {
     }
   }
 
+  // An expense that is, or was, paid with several accounts: its rows are replaced together,
+  // so the ledger never holds only some of the parts.
+  async function savePayments() {
+    const single = editTarget && !editGroup ? editTarget : null;
+    const before = editGroup ?? (single ? [single] : []);
+    const base = {
+      date: form.date, description: form.description, type: form.type, category: form.category,
+      toAccount: form.type === 'transfer' ? form.toAccount : undefined,
+      createdAt: before[0]?.createdAt || new Date().toISOString(), tags: parseTagInput(form.tags),
+    };
+    const groupId = editGroup?.[0].splitGroupId ?? generateId();
+    const rows: Transaction[] = paid
+      ? buildPaymentTxs(base, paid.parts, groupId, generateId)
+      : [{ ...base, id: generateId(), amount: parseFloat(form.amount) || 0, account: form.account }];
+    const swap = (add: Transaction[], drop: Transaction[]) => (txs: Transaction[]) => [...add, ...txs.filter((x) => !drop.some((d) => d.id === x.id))].sort(txSort);
+    const replacing = (old: Transaction[]) => (old.length > 1 ? { replaceGroupId: old[0].splitGroupId } : old.length ? { replaceId: old[0].id } : {});
+    setSaving(true);
+    setTransactions(swap(rows, before));
+    closeModal();
+    try {
+      const res = await fetch('/api/transactions', { method: 'POST', body: JSON.stringify({ splits: rows, ...replacing(before) }), headers: { 'Content-Type': 'application/json' } });
+      if (res.status === 409) { toast(t('payment.tabLocked'), 'error'); await load(); return; }
+      if (!res.ok) throw new Error();
+      const data: { accounts?: Account[] } = await res.json().catch(() => ({}));
+      if (data.accounts) setAccounts(data.accounts); else load();
+      toast(before.length ? t('transactions.toastUpdated') : t('transactions.toastAdded'), 'success', {
+        label: t('common.undo'),
+        onClick: () => (before.length
+          ? undoRequest('POST', { splits: before, ...replacing(rows) }, swap(before, rows))
+          : undoRequest('DELETE', { groupId }, swap([], rows))),
+      });
+    } catch {
+      toast(t('transactions.toastFailedSave'), 'error');
+      await load();
+    } finally {
+      setSaving(false);
+    }
+  }
+
   // Reverse the last add/edit: optimistic list update, then the API call; the
   // response carries authoritative balances.
-  async function undoRequest(method: 'DELETE' | 'PUT', body: unknown, apply: (txs: Transaction[]) => Transaction[]) {
+  async function undoRequest(method: 'DELETE' | 'PUT' | 'POST', body: unknown, apply: (txs: Transaction[]) => Transaction[]) {
     setTransactions((txs) => apply(txs).sort(txSort));
     try {
       const res = await fetch('/api/transactions', { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
@@ -660,6 +724,11 @@ export default function TransactionsPage() {
   }
 
   async function handleDelete(id: string) {
+    // One part of a payment made with several accounts: the whole purchase goes.
+    const groupId = transactions.find((tx) => tx.id === id)?.splitGroupId;
+    const group = groupId ? severalGroups.get(groupId) : undefined;
+    if (group && isTabGroup(groupId)) { toast(t('payment.tabLocked'), 'error'); return; }
+    if (group) return handleDeleteSplitGroup({ splitGroupId: groupId!, transactions: group, total: 0 });
     if (!confirm(t('transactions.confirmDelete'))) return;
     const removed = transactions.find((tx) => tx.id === id);
     const prev = transactions;
@@ -770,8 +839,8 @@ export default function TransactionsPage() {
   }
 
   async function handleDeleteSplitGroup(group: SplitGroupView) {
-    if (!confirm(t('transactions.confirmDeleteSplit'))) return;
-    const removed = group.transactions;
+    if (!confirm(t(severalGroups.has(group.splitGroupId) ? 'payment.confirmDelete' : 'transactions.confirmDeleteSplit'))) return;
+    const removed = transactions.filter((tx) => tx.splitGroupId === group.splitGroupId);
     const prev = transactions;
     setTransactions((txs) => txs.filter((tx) => tx.splitGroupId !== group.splitGroupId));
     try {
@@ -1695,7 +1764,7 @@ export default function TransactionsPage() {
   const loanCanSave = editingLoanId
     ? (!!loanForm.amount && !!loanForm.contactId && loanForm.contactId !== NEW_CONTACT)
     : (loanTotal > 0 && loanNamedRows.length > 0 && !loanOver);
-  const merchantRows = useMemo(() => buildMerchantRows(filtered), [filtered]);
+  const merchantRows = useMemo(() => buildMerchantRows(mergePaymentSplits(filtered)), [filtered]);
   // Reset paging whenever the active filters change. Adjusting state during
   // render (rather than in an effect) avoids a cascading re-render.
   const filterKey = `${search}|${filter}|${categoryFilters.join(',')}|${accountFilters.join(',')}|${selectedMonth ?? 'all'}|${JSON.stringify(range)}|${tagFilter}`;
@@ -1703,7 +1772,12 @@ export default function TransactionsPage() {
     setPrevFilterKey(filterKey);
     setVisibleCount(PAGE_SIZE);
   }
-  const visibleTransactions = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const visibleTransactions = useMemo(() => {
+    let end = visibleCount;
+    // Never cut a split entry in two.
+    while (filtered[end]?.splitGroupId && filtered[end].splitGroupId === filtered[end - 1]?.splitGroupId) end += 1;
+    return filtered.slice(0, end);
+  }, [filtered, visibleCount]);
   const hasMore = filtered.length > visibleTransactions.length;
   const groupedByDate = useMemo(() => {
     const groups: Array<{ date: string; txs: Transaction[] }> = [];
@@ -1714,6 +1788,7 @@ export default function TransactionsPage() {
     }
     return groups;
   }, [visibleTransactions]);
+  const payFrom = accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? `${a.name} (owed: ${formatCurrency(a.balance)})` : `${a.name} (${formatCurrency(a.balance)})` }));
   const activeFilterCount = (filter !== 'all' ? 1 : 0) + categoryFilters.length + accountFilters.length + rangeFilterCount(range) + (tagFilter ? 1 : 0);
 
   const filterLabels: Record<string, string> = {
@@ -1980,7 +2055,7 @@ export default function TransactionsPage() {
                       <div key={tx.id} className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold text-slate-700 dark:text-slate-300 shrink-0">{formatDate(tx.date, lang)}</p>
-                          <p className="text-xs font-medium text-slate-400 dark:text-slate-500 truncate">{tx.category} · {accountName(tx.account)}</p>
+                          <p className="text-xs font-medium text-slate-400 dark:text-slate-500 truncate">{tx.category} · {severalGroups.has(tx.splitGroupId ?? '') ? t('payment.paidWith', { n: paymentsOf(severalGroups.get(tx.splitGroupId!)!).length }) : accountName(tx.account)}</p>
                         </div>
                         <div className="flex items-center gap-2">
                           <span className={`text-sm font-extrabold whitespace-nowrap ${tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : tx.type === 'transfer' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-900 dark:text-slate-100'}`}>
@@ -2013,8 +2088,8 @@ export default function TransactionsPage() {
                     accountName={accountName}
                     expanded={expandedTxSplits.has(item.group.splitGroupId)}
                     onToggle={() => toggleTxSplitExpand(item.group.splitGroupId)}
-                    onEdit={() => openEditCatSplit(item.group)}
-                    onDelete={() => handleDeleteSplitGroup(item.group)}
+                    onEdit={severalGroups.has(item.group.splitGroupId) ? (isPaymentSplit(item.group.transactions) ? () => openEdit(item.group.transactions[0]) : undefined) : () => openEditCatSplit(item.group)}
+                    onDelete={isTabGroup(item.group.splitGroupId) ? undefined : () => handleDeleteSplitGroup(item.group)}
                   />
                 ) : (
                   <SwipeableRow
@@ -2024,7 +2099,8 @@ export default function TransactionsPage() {
                     onEdit={openEdit}
                     onDelete={handleDelete}
                     managed={managedTxIds.has(item.tx.id)}
-                    onSplit={item.tx.type === 'expense' && !managedTxIds.has(item.tx.id) ? openCatSplitExpense : undefined}
+                    partOf={severalGroups.get(item.tx.splitGroupId ?? '')}
+                    onSplit={item.tx.type === 'expense' && !managedTxIds.has(item.tx.id) && !severalGroups.has(item.tx.splitGroupId ?? '') ? openCatSplitExpense : undefined}
                   />
                 ))}
               </div>
@@ -2045,7 +2121,7 @@ export default function TransactionsPage() {
         <FormFill
           kind="transaction" editing={!!editTarget} accounts={accounts} values={form}
           locked={editManaged ? ['type', 'account', 'toAccount'] : undefined}
-          onFill={(patch) => { setForm((f) => ({ ...f, ...patch }) as typeof f); if (patch.category) setCategoryPicked(true); }}
+          onFill={(patch) => { setForm((f) => ({ ...f, ...patch }) as typeof f); if (patch.category) setCategoryPicked(true); if (patch.account || (patch.type && patch.type !== 'expense')) setPayments(null); }}
         />
         <div className="space-y-4 pb-4">
           {editManaged && (
@@ -2075,7 +2151,7 @@ export default function TransactionsPage() {
           {!editTarget && form.type !== 'transfer' && (
             <PastHint
               description={form.description} type={form.type} transactions={transactions} categories={categories} accounts={accounts}
-              free={[...(categoryPicked && form.category ? [] : ['category' as const]), ...(form.account ? [] : ['account' as const]), ...(form.amount ? [] : ['amount' as const])]}
+              free={[...(categoryPicked && form.category ? [] : ['category' as const]), ...(form.account || payments ? [] : ['account' as const]), ...(form.amount ? [] : ['amount' as const])]}
               onUse={(u) => { setForm((f) => ({ ...f, ...u })); setCategoryPicked(true); }}
             />
           )}
@@ -2099,10 +2175,16 @@ export default function TransactionsPage() {
             {form.type !== 'transfer' && (
               <Select label={t('common.category')} value={form.category} options={orBlank(form.category, categories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))} onChange={(e) => { setForm((f) => ({ ...f, category: e.target.value })); setCategoryPicked(true); }} />
             )}
-            <Select label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')} value={form.account} disabled={editManaged} className="disabled:opacity-60 disabled:cursor-not-allowed"
-              options={[{ value: '', label: t('common.nonePlaceholder') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? `${a.name} (owed: ${formatCurrency(a.balance)})` : `${a.name} (${formatCurrency(a.balance)})` }))]}
-              onChange={(e) => setForm((f) => ({ ...f, account: e.target.value }))} />
+            {!payments && <Select label={form.type === 'transfer' ? t('transactions.fromAccount') : t('common.account')} value={form.account} disabled={editManaged} className="disabled:opacity-60 disabled:cursor-not-allowed"
+              options={[{ value: '', label: t('common.nonePlaceholder') }, ...payFrom]}
+              onChange={(e) => setForm((f) => ({ ...f, account: e.target.value }))} />}
           </div>
+          {form.type === 'expense' && !editManaged && (
+            <PaymentSplit
+              rows={payments} total={parseFloat(form.amount) || 0} account={form.account} accounts={payFrom}
+              onChange={(rows, account) => { setPayments(rows); if (account !== undefined) setForm((f) => ({ ...f, account })); }}
+            />
+          )}
           {form.type === 'transfer' && (
             <Select label={t('transactions.toAccount')} value={form.toAccount} disabled={editManaged} className="disabled:opacity-60 disabled:cursor-not-allowed"
               options={[{ value: '', label: t('common.nonePlaceholder') }, ...accounts.filter((a) => a.id !== form.account && a.type !== 'pool').map((a) => ({ value: a.id, label: a.type === 'credit' || a.type === 'loan' ? `${a.name} · Pay off (owed: ${formatCurrency(a.balance)})` : `${a.name} (${formatCurrency(a.balance)})` }))]}
@@ -2121,7 +2203,7 @@ export default function TransactionsPage() {
           })()}
           {/* Split / Save-as-template actions (expenses only) */}
           <div className="flex items-center gap-4 flex-wrap">
-            {!editTarget && (
+            {!editTarget && !payments && (
               <button
                 type="button"
                 onClick={saveAsTemplate}
@@ -2131,7 +2213,7 @@ export default function TransactionsPage() {
                 {t('transactions.saveAsTemplate')}
               </button>
             )}
-            {form.type === 'expense' && !editManaged && (
+            {form.type === 'expense' && !editManaged && !payments && !editGroup && (
               <button
                 type="button"
                 onClick={() => editTarget ? openCatSplitExpense(editTarget) : openNewSplit()}
@@ -2146,7 +2228,7 @@ export default function TransactionsPage() {
         <div className="sticky bottom-0 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700/60 -mx-6 sm:-mx-8 px-6 sm:px-8 py-4">
           <div className="flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={closeModal}>{t('common.cancel')}</Button>
-            <Button className="flex-1" onClick={handleSave} disabled={saving || !form.amount || (form.type !== 'transfer' && !form.category)}>{saving ? t('common.saving') : editTarget ? t('transactions.saveChanges') : t('transactions.addTransaction')}</Button>
+            <Button className="flex-1" onClick={handleSave} disabled={saving || !form.amount || !!paid?.issue || (form.type !== 'transfer' && !form.category)}>{saving ? t('common.saving') : editTarget ? t('transactions.saveChanges') : t('transactions.addTransaction')}</Button>
           </div>
         </div>
       </Modal>
@@ -2800,11 +2882,13 @@ type SwipeRowProps = {
   onDelete: (id: string) => void;
   /** Loan/split-owned row: delete is managed from Loans/Splits, so it's locked here. */
   managed?: boolean;
+  /** Only one part of a payment with several accounts is on screen: all of its parts. */
+  partOf?: Transaction[];
   /** When set, shows a "split into categories" button (eligible expenses only). */
   onSplit?: (tx: Transaction) => void;
 };
 
-function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, onSplit }: SwipeRowProps) {
+function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, partOf, onSplit }: SwipeRowProps) {
   const { t, lang } = useTranslation();
   return (
     <SwipeToDelete onDelete={() => onDelete(tx.id)} disabled={managed}>
@@ -2818,6 +2902,7 @@ function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, onSplit }: S
                 {tx.category}{tx.account ? ` · ${accountName(tx.account)}` : ''}{tx.type === 'transfer' && tx.toAccount ? ` → ${accountName(tx.toAccount)}` : ''}
               </p>
             </div>
+            {partOf && <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">{t('payment.partOf', { total: formatCurrency(roundCents(partOf.reduce((s, x) => s + x.amount, 0))) })} · {t('payment.paidWith', { n: paymentsOf(partOf).length })}</p>}
             {tx.tags && tx.tags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-1 min-w-0">
                 {tx.tags.map((tag) => (
@@ -2847,48 +2932,68 @@ function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, onSplit }: S
   );
 }
 
-// One collapsed ledger entry for a category split: shows the merchant + combined
-// total with a count badge; expands to list each category line. Edit re-opens the
+// One collapsed ledger entry for a category split, or for a purchase paid with several
+// accounts: shows the merchant + combined total with a count badge; expands to list
+// each category (or account). Edit re-opens the
 // split editor; swipe (or the implicit group delete) removes every row at once.
 function SplitGroupRow({ group, accountName, expanded, onToggle, onEdit, onDelete }: {
   group: SplitGroupView;
   accountName: (id: string) => string;
   expanded: boolean;
   onToggle: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  /** Left out when the entry can't be changed here. */
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   const { t, lang } = useTranslation();
   const first = group.transactions[0];
   const n = group.transactions.length;
+  const paid = paidWithSeveral(group.transactions) ? paymentsOf(group.transactions) : null;
+  const own = group.transactions.find((x) => x.type === 'expense') ?? first;
   return (
-    <SwipeToDelete onDelete={onDelete}>
+    <SwipeToDelete onDelete={() => onDelete?.()} disabled={!onDelete}>
       <div className="bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700/60 rounded-3xl select-none overflow-hidden">
         <div className="flex items-center gap-3 px-4 py-3">
           <button type="button" onClick={onToggle} className="flex items-center gap-3 flex-1 min-w-0 text-left tap-highlight-none">
             <span className="grid place-items-center w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-800/50 text-indigo-600 dark:text-indigo-400 shrink-0">
-              <SplitIcon className="w-5 h-5" />
+              {paid ? <Wallet className="w-5 h-5" /> : <SplitIcon className="w-5 h-5" />}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 wrap-anywhere">{first.description || `${n} categories`}</p>
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 wrap-anywhere">{first.description || (paid ? own.category : `${n} categories`)}</p>
               <div className="flex items-center gap-1 mt-0.5">
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate min-w-0">
-                  <span className="text-indigo-600 dark:text-indigo-400 font-bold">{n}-way split</span>{first.account ? ` · ${accountName(first.account)}` : ''}
+                  {paid
+                    ? <>{own.category} · <span className="text-indigo-600 dark:text-indigo-400 font-bold">{t('payment.paidWith', { n: paid.length })}</span></>
+                    : <><span className="text-indigo-600 dark:text-indigo-400 font-bold">{n}-way split</span>{first.account ? ` · ${accountName(first.account)}` : ''}</>}
                 </p>
                 <ChevronDown className={`w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} />
               </div>
+              {!!first.tags?.length && (
+                <div className="flex flex-wrap gap-1 mt-1 min-w-0">
+                  {first.tags.map((tag) => (
+                    <span key={tag} className="text-[11px] leading-4 font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300 inline-block max-w-full wrap-anywhere">#{tag}</span>
+                  ))}
+                </div>
+              )}
             </div>
           </button>
           <div className="flex flex-col sm:flex-row items-end sm:items-center gap-x-1.5 shrink-0">
             <span className="text-sm font-extrabold whitespace-nowrap text-slate-900 dark:text-slate-100">-{formatCurrency(group.total)}</span>
-            <Button variant="ghost" size="icon" aria-label={t('common.edit')} className="text-slate-400 dark:text-slate-500 h-9 w-9 rounded-xl" onClick={(e) => { e.stopPropagation(); onEdit(); }}>
+            {onEdit && <Button variant="ghost" size="icon" aria-label={t('common.edit')} className="text-slate-400 dark:text-slate-500 h-9 w-9 rounded-xl" onClick={(e) => { e.stopPropagation(); onEdit(); }}>
               <Pencil className="w-3.5 h-3.5" />
-            </Button>
+            </Button>}
           </div>
         </div>
         {expanded && (
           <div className="px-4 pb-3 -mt-1 space-y-1.5">
-            {group.transactions.map((g) => (
+            {paid?.map((p) => (
+              <div key={p.account} className="flex items-center justify-between gap-3 pl-14 pr-1">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">{p.account ? accountName(p.account) : '—'}</span>
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">-{formatCurrency(p.amount)}</span>
+              </div>
+            ))}
+            {isTabGroup(group.splitGroupId) && <p className="pl-14 pr-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">{t('payment.tabLocked')}</p>}
+            {!paid && group.transactions.map((g) => (
               <div key={g.id} className="flex items-center justify-between gap-3 pl-14 pr-1">
                 <div className="flex items-center gap-2 min-w-0">
                   <CategoryIconBadge category={g.category} type="expense" className="w-7 h-7 rounded-lg" />

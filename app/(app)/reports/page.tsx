@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/Button';
 import { ExpandableCard } from '@/components/ui/ExpandableCard';
 import { FitText } from '@/components/ui/FitText';
 import { formatCurrency, zonedNow, monthShort } from '@/lib/utils';
+import { mergePaymentSplits } from '@/lib/paymentSplit';
 import { reportToCsv, reportToHtml, type ReportExportData } from '@/lib/report-export';
 import type { Transaction, Budget } from '@/types';
 import { calcSpendingPace, calcRolloverDeficit, normalizeMonthlyBudget, calcSavingsRate } from '@/lib/calculations';
@@ -82,7 +83,7 @@ export default function ReportsPage() {
     const merchantSpend: Record<string, { total: number; count: number }> = {};
     let yearIncome = 0, yearExpense = 0;
 
-    for (const tx of transactions) {
+    for (const tx of mergePaymentSplits(transactions)) {
       if (!tx.date.startsWith(yearStr)) continue;
       const monthIdx = Number(tx.date.slice(5, 7)) - 1;
       if (tx.type === 'income') {

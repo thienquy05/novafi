@@ -1,6 +1,7 @@
 import type { Funding, FundingContribution, FundingParticipant, FundingReimbursement, FundingRepayment, Transaction } from '@/types';
 import { generateId } from './utils';
 import { roundCents } from './calculations';
+import { TAB_GROUP_PREFIX, paymentsOf, samePayments, spreadPayments, type PaymentPart } from './paymentSplit';
 
 // Pure helpers for the Funding (virtual group money pool) feature.
 //   • The pool is virtual: a budget number, not cash parked in an account.
@@ -449,6 +450,8 @@ export function syncFundingTxRemoval(f: Funding, tx: Transaction): Funding | nul
 // that account as a transfer (fronting the group's money). Both rows share one
 // `createdAt` so they can be regrouped back into a single spend for edit/delete.
 // Either row is omitted when its portion is 0.
+// `payments` (two accounts or more, adding up to `amount`) replaces `chargedAccount`: each
+// portion then gets one row per account that paid for it, tied together by a `splitGroupId`.
 export function buildSpendTxs(
   chargedAccount: string,
   amount: number,
@@ -456,22 +459,26 @@ export function buildSpendTxs(
   description: string,
   date: string,
   spendCategory = 'Other',
+  payments?: PaymentPart[],
 ): Transaction[] {
   const total = round(amount);
   const mine = round(Math.min(Math.max(0, myShare), total));
   const others = round(total - mine);
   const txs: Transaction[] = [];
   const now = new Date().toISOString();
-  if (mine > 0) {
+  const several = !!payments && payments.length > 1;
+  const [minePaid, othersPaid] = spreadPayments([mine, others], several ? payments : [{ account: chargedAccount, amount: total }]);
+  const group = several ? { splitGroupId: TAB_GROUP_PREFIX + generateId() } : {};
+  for (const p of minePaid) {
     txs.push({
-      id: generateId(), date, description, amount: mine,
-      type: 'expense', category: spendCategory, account: chargedAccount, createdAt: now,
+      id: generateId(), date, description, amount: p.amount,
+      type: 'expense', category: spendCategory, account: p.account, createdAt: now, ...group,
     });
   }
-  if (others > 0) {
+  for (const p of othersPaid) {
     txs.push({
-      id: generateId(), date, description, amount: others,
-      type: 'transfer', category: 'Funding', account: chargedAccount, toAccount: '', createdAt: now,
+      id: generateId(), date, description, amount: p.amount,
+      type: 'transfer', category: 'Funding', account: p.account, toAccount: '', createdAt: now, ...group,
     });
   }
   return txs;
@@ -501,16 +508,18 @@ export function buildRepayTx(
 }
 
 // ── Regrouping spend rows ─────────────────────────────────────────────────────
-// A spend can be 1–2 ledger rows (my-share expense + others transfer) that share a
-// `createdAt`, charged account, description and date. Regroup them so the pool UI
+// A spend can be 1–2 ledger rows (my-share expense + others transfer), or a few more
+// when several accounts paid for it, that share a
+// `createdAt`, description and date. Regroup them so the pool UI
 // can list, edit and delete a spend as one unit. Rows without a createdAt (legacy
 // or hand-entered) each stand alone, keyed by their own id.
 export interface FundingSpend {
   key: string;          // grouping key (shared createdAt, or the row id as a fallback)
-  txIds: string[];      // the 1–2 rows that make up this spend
+  txIds: string[];      // the rows that make up this spend
   amount: number;       // total spent (mine + others)
   myShare: number;      // the user's own portion (the expense row)
-  chargedAccount: string;
+  chargedAccount: string; // the first one when several paid
+  payments?: PaymentPart[]; // what each account paid; only when it was more than one
   description: string;
   date: string;
   category: string;     // expense category chosen by the user (falls back to 'Other')
@@ -549,8 +558,10 @@ export function groupFundingSpends(spendTxIds: string[], transactions: Transacti
   for (const [key, arr] of groups) {
     const expense = arr.find((t) => t.type === 'expense');
     const transfer = arr.find((t) => t.type === 'transfer');
-    const myShare = round(expense?.amount ?? 0);
-    const others = round(transfer?.amount ?? 0);
+    const sum = (type: Transaction['type']) => round(arr.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0));
+    const myShare = sum('expense');
+    const others = sum('transfer');
+    const payments = paymentsOf(arr);
     const sample = expense ?? transfer ?? arr[0];
     spends.push({
       key,
@@ -558,6 +569,7 @@ export function groupFundingSpends(spendTxIds: string[], transactions: Transacti
       amount: round(myShare + others),
       myShare,
       chargedAccount: sample.account,
+      ...(payments.length > 1 ? { payments } : {}),
       description: sample.description,
       date: sample.date,
       category: expense?.category ?? 'Other',
@@ -609,19 +621,39 @@ export function buildPoolActivity(f: Funding, transactions: Transaction[]): Fund
 //   • already done: they moved it themselves, so only the status changes.
 // Net worth doesn't move either way (both are your accounts).
 
-export function spendReimbursement(f: Funding, spendKey: string): FundingReimbursement | undefined {
-  return (f.reimbursements ?? []).find((r) => r.spendKey === spendKey);
+// A spend paid with several accounts is owed back per account: one record for each
+// that isn't the pool's own.
+
+export function spendReimbursements(f: Pick<Funding, 'reimbursements'>, spendKey: string): FundingReimbursement[] {
+  return (f.reimbursements ?? []).filter((r) => r.spendKey === spendKey);
 }
 
-/** Paid with an account other than the pool's own, and not paid back yet. */
-export function needsReimbursement(f: Funding, s: Pick<FundingSpend, 'key' | 'chargedAccount'>): boolean {
-  return isRealPool(f) && !!f.poolAccountId && !!s.chargedAccount
-    && s.chargedAccount !== f.poolAccountId && !spendReimbursement(f, s.key);
+/** The first of them: the only one when a single account paid. */
+export const spendReimbursement = (f: Pick<Funding, 'reimbursements'>, spendKey: string): FundingReimbursement | undefined => spendReimbursements(f, spendKey)[0];
+
+/** What each account paid for a spend. */
+export const spendPayments = (s: Pick<FundingSpend, 'chargedAccount' | 'amount' | 'payments'>): PaymentPart[] =>
+  s.payments ?? [{ account: s.chargedAccount, amount: s.amount }];
+
+/** The accounts the pool still has to pay back for a spend, and how much. */
+export function owedBackParts(f: Funding, s: Pick<FundingSpend, 'key' | 'chargedAccount' | 'amount' | 'payments'>): PaymentPart[] {
+  if (!isRealPool(f) || !f.poolAccountId) return [];
+  const done = spendReimbursements(f, s.key);
+  return spendPayments(s).filter((p) => p.account && p.account !== f.poolAccountId
+    && !(s.payments ? done.some((r) => r.account === p.account) : done.length));
 }
+
+/** Paid (partly) with an account other than the pool's own, and not paid back yet. */
+export function needsReimbursement(f: Funding, s: Pick<FundingSpend, 'key' | 'chargedAccount' | 'payments'>): boolean {
+  return owedBackParts(f, { amount: 0, ...s }).length > 0;
+}
+
+/** What the pool still has to pay back for one spend. */
+export const owedBack = (f: Funding, s: FundingSpend): number => round(owedBackParts(f, s).reduce((sum, p) => sum + p.amount, 0));
 
 /** Total the pool still has to pay back across its spends. */
 export function owedBackTotal(f: Funding, spends: FundingSpend[]): number {
-  return round(spends.filter((s) => needsReimbursement(f, s)).reduce((sum, s) => sum + s.amount, 0));
+  return round(spends.reduce((sum, s) => sum + owedBack(f, s), 0));
 }
 
 /** The transfer (pool account → the charged account) and its record. */
@@ -647,7 +679,8 @@ export function buildReimburseTx(
  * Mark spends reimbursed. `moveMoney` adds one linked transfer per spend;
  * otherwise only the status is recorded. Spends that aren't owed back (already
  * reimbursed, or paid from the pool itself) are skipped, so repeating it changes
- * nothing. Returns the spends that were actually marked.
+ * nothing. Returns the spends that were actually marked: a spend paid with several
+ * accounts once per account, each with that account and its part of the amount.
  */
 export function markReimbursed(
   f: Funding,
@@ -658,22 +691,24 @@ export function markReimbursed(
   const added: FundingReimbursement[] = [];
   const marked: FundingSpend[] = [];
   for (const s of spends) {
-    if (!needsReimbursement(f, s)) continue;
-    const built = buildReimburseTx(f, s, opts.describe(s), opts.date);
-    if (!built) continue;
-    marked.push(s);
-    if (opts.moveMoney) addTxs.push(built.tx);
-    added.push(opts.moveMoney ? built.reimbursement : { ...built.reimbursement, noTransfer: true });
+    for (const part of owedBackParts(f, s)) {
+      const paid: FundingSpend = s.payments ? { ...s, chargedAccount: part.account, amount: part.amount, payments: undefined } : s;
+      const built = buildReimburseTx(f, paid, opts.describe(s), opts.date);
+      if (!built) continue;
+      marked.push(paid);
+      if (opts.moveMoney) addTxs.push(built.tx);
+      added.push(opts.moveMoney ? built.reimbursement : { ...built.reimbursement, noTransfer: true });
+    }
   }
   if (!marked.length) return { funding: f, addTxs, marked };
   return { funding: { ...f, reimbursements: [...(f.reimbursements ?? []), ...added] }, addTxs, marked };
 }
 
-/** Undo a reimbursement: the spend is owed back again; a transfer is reversed only if marking it created one. */
-export function undoReimbursement(f: Funding, r: FundingReimbursement): { funding: Funding; removeTxIds: string[] } {
+/** Undo reimbursements: the spend is owed back again; a transfer is reversed only if marking it created one. */
+export function undoReimbursement(f: Funding, ...undone: FundingReimbursement[]): { funding: Funding; removeTxIds: string[] } {
   return {
-    funding: { ...f, reimbursements: (f.reimbursements ?? []).filter((x) => x.id !== r.id) },
-    removeTxIds: r.noTransfer ? [] : [r.id],
+    funding: { ...f, reimbursements: (f.reimbursements ?? []).filter((x) => !undone.some((r) => r.id === x.id)) },
+    removeTxIds: undone.filter((r) => !r.noTransfer).map((r) => r.id),
   };
 }
 
@@ -682,30 +717,30 @@ export function undoReimbursement(f: Funding, r: FundingReimbursement): { fundin
  * paid back, keep it paid back: drop the old payback row and, when the edited
  * spend is still charged to another account, re-create it for the new amount and
  * account on the original payback date. One that was only marked stays only
- * marked: no transfer appears.
+ * marked: no transfer appears. With several accounts, each gets its own payback, except
+ * the ones in `stillOwed`, which hadn't been paid back.
  */
 export function rebuildReimbursement(
   f: Funding,
   oldKey: string,
-  next: Pick<FundingSpend, 'key' | 'chargedAccount' | 'amount'>,
+  next: Pick<FundingSpend, 'key' | 'chargedAccount' | 'amount' | 'payments'>,
   description: string,
+  stillOwed: string[] = [],
 ): { reimbursements: FundingReimbursement[]; addTxs: Transaction[]; removeTxIds: string[] } {
-  const prev = spendReimbursement(f, oldKey);
-  const others = (f.reimbursements ?? []).filter((r) => r.spendKey !== oldKey);
-  if (!prev) return { reimbursements: others, addTxs: [], removeTxIds: [] };
-  const rebuilt = buildReimburseTx(f, next, description, prev.date);
-  if (prev.noTransfer) {
-    return {
-      reimbursements: rebuilt ? [...others, { ...rebuilt.reimbursement, noTransfer: true }] : others,
-      addTxs: [],
-      removeTxIds: [],
-    };
+  const before = spendReimbursements(f, oldKey);
+  const reimbursements = (f.reimbursements ?? []).filter((r) => r.spendKey !== oldKey);
+  const addTxs: Transaction[] = [];
+  if (before.length) {
+    for (const part of spendPayments(next)) {
+      if (stillOwed.includes(part.account)) continue;
+      const prev = before.find((r) => r.account === part.account) ?? before[0];
+      const rebuilt = buildReimburseTx(f, { key: next.key, chargedAccount: part.account, amount: part.amount }, description, prev.date);
+      if (!rebuilt) continue;
+      reimbursements.push(prev.noTransfer ? { ...rebuilt.reimbursement, noTransfer: true } : rebuilt.reimbursement);
+      if (!prev.noTransfer) addTxs.push(rebuilt.tx);
+    }
   }
-  return {
-    reimbursements: rebuilt ? [...others, rebuilt.reimbursement] : others,
-    addTxs: rebuilt ? [rebuilt.tx] : [],
-    removeTxIds: [prev.id],
-  };
+  return { reimbursements, addTxs, removeTxIds: before.filter((r) => !r.noTransfer).map((r) => r.id) };
 }
 
 // ── Refunds after a re-split ──────────────────────────────────────────────────
@@ -795,7 +830,7 @@ export function resplitOpenTab(
     const rows = s.txIds.map((id) => byId.get(id)).filter(Boolean) as Transaction[];
     const createdAt = rows.find((r) => r.createdAt)?.createdAt || new Date().toISOString();
     const tags = rows.find((r) => r.tags?.length)?.tags;
-    const fresh = buildSpendTxs(s.chargedAccount, s.amount, mine[i], s.description, s.date, s.category)
+    const fresh = buildSpendTxs(s.chargedAccount, s.amount, mine[i], s.description, s.date, s.category, s.payments)
       .map((tx) => ({ ...tx, createdAt, ...(tags ? { tags } : {}) }));
     removeTxIds.push(...s.txIds);
     addTxs.push(...fresh);
@@ -819,6 +854,8 @@ export type SpendInput = {
   amount: number;
   mine: number;
   account: string;
+  /** Paid with several accounts: what each paid, adding up to `amount`. `account` is then the first. */
+  payments?: PaymentPart[];
   description: string;
   date: string;
   category: string;
@@ -828,7 +865,7 @@ export type SpendInput = {
 export type SpendPlan = { funding: Funding; addTxs: Transaction[]; removeTxIds: string[] };
 
 export function planSpendAdd(f: Funding, s: SpendInput): SpendPlan {
-  const addTxs = buildSpendTxs(s.account, s.amount, s.mine, s.description, s.date, s.category);
+  const addTxs = buildSpendTxs(s.account, s.amount, s.mine, s.description, s.date, s.category, s.payments);
   let funding: Funding = { ...f, spent: round(f.spent + s.amount), spendTxIds: [...f.spendTxIds, ...addTxs.map((x) => x.id)] };
   if (f.autoSplit) funding = moveSpendShares(funding, null, { key: addTxs[0]?.createdAt ?? '', others: round(s.amount - s.mine), mine: s.mine, custom: s.otherShares });
   return { funding, addTxs, removeTxIds: [] };
@@ -842,15 +879,22 @@ export function planSpendAdd(f: Funding, s: SpendInput): SpendPlan {
 export function planSpendEdit(f: Funding, old: FundingSpend, s: SpendInput, transactions: Transaction[], reimburseDescription: string): SpendPlan {
   const rows = transactions.filter((t) => old.txIds.includes(t.id));
   const createdAt = rows.find((r) => r.createdAt)?.createdAt;
-  const addTxs = buildSpendTxs(s.account, s.amount, s.mine, s.description, s.date, s.category).map((tx) => {
-    const same = rows.find((r) => r.type === tx.type);
+  const group = rows.find((r) => r.splitGroupId)?.splitGroupId;
+  const used = new Set<string>();
+  const addTxs = buildSpendTxs(s.account, s.amount, s.mine, s.description, s.date, s.category, s.payments).map((tx) => {
+    const free = rows.filter((r) => r.type === tx.type && !used.has(r.id));
+    const same = free.find((r) => r.account === tx.account) ?? free[0];
+    if (same) used.add(same.id);
     const tags = (same ?? rows.find((r) => r.tags?.length))?.tags;
-    return { ...tx, id: same?.id ?? tx.id, createdAt: createdAt || tx.createdAt, ...(tags ? { tags } : {}) };
+    return {
+      ...tx, id: same?.id ?? tx.id, createdAt: createdAt || tx.createdAt,
+      ...(tx.splitGroupId && group ? { splitGroupId: group } : {}), ...(tags ? { tags } : {}),
+    };
   });
   const key = addTxs[0]?.createdAt ?? old.key;
-  const moneyMoved = round(old.amount) !== round(s.amount) || old.chargedAccount !== s.account;
+  const moneyMoved = round(old.amount) !== round(s.amount) || !samePayments(spendPayments(old), s.payments ?? [{ account: s.account, amount: s.amount }]);
   const payback = key !== old.key || moneyMoved || old.description !== s.description
-    ? rebuildReimbursement(f, old.key, { key, chargedAccount: s.account, amount: s.amount }, reimburseDescription)
+    ? rebuildReimbursement(f, old.key, { key, chargedAccount: s.account, amount: s.amount, payments: s.payments }, reimburseDescription, owedBackParts(f, old).map((p) => p.account))
     : null;
   let funding: Funding = {
     ...f,
@@ -868,13 +912,13 @@ export function planSpendEdit(f: Funding, old: FundingSpend, s: SpendInput, tran
 
 /** Delete a spend; the payback the pool made for it (if any) is reversed with it. */
 export function planSpendRemoval(f: Funding, s: FundingSpend): SpendPlan {
-  const payback = spendReimbursement(f, s.key);
+  const paybacks = spendReimbursements(f, s.key);
   let funding: Funding = {
     ...f,
     spent: Math.max(0, round(f.spent - s.amount)),
     spendTxIds: f.spendTxIds.filter((id) => !s.txIds.includes(id)),
-    reimbursements: (f.reimbursements ?? []).filter((r) => r !== payback),
+    reimbursements: (f.reimbursements ?? []).filter((r) => !paybacks.includes(r)),
   };
   if (f.autoSplit) funding = moveSpendShares(funding, { key: s.key, others: round(s.amount - s.myShare), mine: s.myShare }, null);
-  return { funding, addTxs: [], removeTxIds: payback && !payback.noTransfer ? [...s.txIds, payback.id] : s.txIds };
+  return { funding, addTxs: [], removeTxIds: [...s.txIds, ...paybacks.filter((r) => !r.noTransfer).map((r) => r.id)] };
 }
