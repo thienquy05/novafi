@@ -27,7 +27,7 @@ import { calcLoanRemaining } from '@/lib/calculations';
 import { peekCache, ensureResources } from '@/lib/client/store';
 import { buildSplitTx, groupSplits, isOneOffSplit, newOneOffGroupId, planSplitGroupEdit, resolveSplit, splitRemaining, type SplitGroup } from '@/lib/splits';
 import { validateSplit, buildSplitTransactions, groupLedgerItems, type SplitLine, type SplitGroupView } from '@/lib/tx-split';
-import { buildPaymentTxs, isPaymentSplit, isTabGroup, mergePaymentSplits, paidWithSeveral, paymentRows, paymentsOf, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
+import { buildPaymentTxs, isPaymentSplit, isTabGroup, mergePaymentSplits, newPaymentRow, paidWithSeveral, paymentRows, paymentsOf, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
 import { motion, AnimatePresence } from 'framer-motion';
 import { EXPENSE_CATEGORIES } from '@/types';
 import type { Transaction, Account, Contact, Loan, Split } from '@/types';
@@ -2121,7 +2121,12 @@ export default function TransactionsPage() {
         <FormFill
           kind="transaction" editing={!!editTarget} accounts={accounts} values={form}
           locked={editManaged ? ['type', 'account', 'toAccount'] : undefined}
-          onFill={(patch) => { setForm((f) => ({ ...f, ...patch }) as typeof f); if (patch.category) setCategoryPicked(true); if (patch.account || (patch.type && patch.type !== 'expense')) setPayments(null); }}
+          onFill={(patch, { values, payments: read }) => {
+            setForm((f) => ({ ...f, ...patch }) as typeof f);
+            if (patch.category) setCategoryPicked(true);
+            if ((patch.type ?? form.type) !== 'expense' || values.account) setPayments(null);
+            else if (read && !editManaged) setPayments(read.map((p) => newPaymentRow(generateId(), p.account, p.amount)));
+          }}
         />
         <div className="space-y-4 pb-4">
           {editManaged && (

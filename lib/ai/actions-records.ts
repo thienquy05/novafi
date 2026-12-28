@@ -4,11 +4,12 @@ import { billOthersShare, billParticipants, defaultBillPaymentAmount, roundCents
 import { calcPaycheckTax } from '@/lib/tax';
 import { buildLoanPaymentTxs } from '@/lib/loanPayments';
 import { buildLoanTx } from '@/lib/loans';
+import { buildPaymentTxs, payRowsWith, spreadPayments } from '@/lib/paymentSplit';
 import { buildSplitTx, newOneOffGroupId, resolveSplit, splitRemaining } from '@/lib/splits';
 import { formatCurrency, generateId } from '@/lib/utils';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import { CONFIRM_FIRST,
-  ACCOUNT, DATE, PlanError, accountOf, amountOf, categoryOf, dateOf, dayOf, has, needRead, numOf, personOf, pickByName, post, send, str, ymd,
+  ACCOUNT, DATE, PAYMENTS, PlanError, accountOf, amountOf, categoryOf, dateOf, dayOf, has, needRead, numOf, paidText, paymentsIn, personOf, pickByName, post, send, str, ymd,
   type ActionPath, type ActionRequest, type Ctx, type Draft,
 } from '@/lib/ai/actionCore';
 import type { Account, Bill, Budget, Contact, Goal, Loan, PaycheckEntry, Split, TrackedSubscription, Transaction } from '@/types';
@@ -105,6 +106,7 @@ export const RECORD_TOOLS = [
         bill: { type: 'string', description: 'Bill name or id (list_records bills).' },
         amount: { type: 'number', description: 'What the user actually paid for THEIR part; default the bill\'s amount (their share on a shared bill).' },
         account: ACCOUNT('Paid from; default the bill\'s account'),
+        payments: { ...PAYMENTS, description: `${PAYMENTS.description} On a shared bill they add up to the WHOLE bill: the user's part plus everyone else's.` },
         date: DATE,
         record_transaction: { type: 'boolean', description: 'false = only mark it paid (the payment is already in the ledger).' },
       },
@@ -463,25 +465,32 @@ function payBill(c: Ctx, i: Record<string, unknown>): Draft {
     // Loan-linked bill: interest is an expense, the rest pays the loan down.
     const loan = c.env.data.accounts.find((a) => a.id === bill.loanAccountId);
     if (!loan) throw new PlanError('the loan account this bill pays no longer exists; fix the bill on the Bills page');
-    const from = has(i.account) ? accountOf(c, i.account) : c.env.data.accounts.find((a) => a.id === (bill.account || loan.paymentAccountId));
+    const several = paymentsIn(c, i.payments, amount);
+    const from = several ? c.env.data.accounts.find((a) => a.id === several[0].account) : has(i.account) ? accountOf(c, i.account) : c.env.data.accounts.find((a) => a.id === (bill.account || loan.paymentAccountId));
     if (!from) throw new PlanError('which account pays this bill?', spendable(c));
-    const txs = buildLoanPaymentTxs(from.id, loan.id, Math.max(0, loan.balance), loan.apr ?? 0, amount, bill.name, bill.category, date);
+    const oneAccount = buildLoanPaymentTxs(from.id, loan.id, Math.max(0, loan.balance), loan.apr ?? 0, amount, bill.name, bill.category, date);
+    const txs = several ? payRowsWith(oneAccount, several, generateId(), generateId) : oneAccount;
     const interest = roundCents(txs.filter((x) => x.type === 'expense').reduce((s, x) => s + x.amount, 0));
-    lines.push(c.tr('nova.linePayBill', { amount: c.money(amount), account: from.name, category: bill.category, date }));
+    lines.push(c.tr('nova.linePayBill', { amount: c.money(amount), account: several ? paidText(c, several) : from.name, category: bill.category, date }));
     lines.push(c.tr('nova.lineLoanPayment', { interest: c.money(interest), principal: c.money(roundCents(amount - interest)), loan: loan.name }));
-    requests.push(...txs.map((tx) => post('/api/transactions', tx)), post('/api/bills', updated));
+    requests.push(...(several ? [post('/api/transactions', { splits: txs })] : txs.map((tx) => post('/api/transactions', tx))), post('/api/bills', updated));
     // The loan rows already take the whole amount out of the account, so shares are note-only receivables.
     for (const p of people) requests.push(post('/api/splits', receivable(p.contact, p.amount, from.id, '')));
   } else {
-    const account = has(i.account) ? accountOf(c, i.account) : c.env.data.accounts.find((a) => a.id === bill.account);
+    // The accounts pay the whole bill: the user's own part first, then the other people's.
+    const whole = roundCents(amount + people.reduce((s, p) => s + p.amount, 0));
+    const several = paymentsIn(c, i.payments, whole);
+    const account = several ? c.env.data.accounts.find((a) => a.id === several[0].account) : has(i.account) ? accountOf(c, i.account) : c.env.data.accounts.find((a) => a.id === bill.account);
     if (!account) throw new PlanError('which account pays this bill?', spendable(c));
     const tx: Transaction = { id: generateId(), date, description: bill.name, amount, type: 'expense', category: bill.category, account: account.id, createdAt: new Date().toISOString() };
-    lines.push(c.tr('nova.linePayBill', { amount: c.money(amount), account: account.name, category: bill.category, date }));
-    requests.push(post('/api/transactions', tx), post('/api/bills', updated));
+    lines.push(c.tr('nova.linePayBill', { amount: c.money(several ? whole : amount), account: several ? paidText(c, several) : account.name, category: bill.category, date }));
+    const [mine, ...theirs] = spreadPayments([amount, ...people.map((p) => p.amount)], several ?? [{ account: account.id, amount: whole }]);
+    requests.push(post('/api/transactions', mine.length > 1 ? { splits: buildPaymentTxs(tx, mine, generateId(), generateId) } : { ...tx, account: mine[0].account }), post('/api/bills', updated));
     // The expense is only the user's share; each other share is fronted out of the same account.
-    for (const p of people) {
-      const fronted = buildSplitTx('cashOut', p.amount, account.id, t('bills.txFronted', c.env.lang, { name: p.contact.name, bill: bill.name }), date);
-      requests.push(post('/api/splits', { split: receivable(p.contact, p.amount, account.id, fronted.id), tx: fronted }));
+    // A share two accounts paid for becomes two records, so each payback goes to the account it came from.
+    for (const { contact, amount: share, account: from } of people.flatMap((p, n) => theirs[n].map((x) => ({ contact: p.contact, ...x })))) {
+      const fronted = buildSplitTx('cashOut', share, from, t('bills.txFronted', c.env.lang, { name: contact.name, bill: bill.name }), date);
+      requests.push(post('/api/splits', { split: receivable(contact, share, from, fronted.id), tx: fronted }));
     }
   }
   for (const p of people) lines.push(c.tr('nova.lineOwes', { name: p.contact.name, amount: c.money(p.amount) }));

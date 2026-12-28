@@ -252,3 +252,20 @@ describe('the route', () => {
 it('reads how long a loan runs', () => {
   expect(['5 years', '60 months', '5 năm', '36 tháng', '48', '5 bananas', 'soon'].map((x) => m.lib.monthsIn(x))).toEqual(['60', '60', '60', '36', '48', '', '']);
 });
+
+describe('a transaction paid with several accounts', () => {
+  const halves = [{ account: 'chase checking', amount: '', part: 'half' }, { account: 'ally', amount: '', part: 'half' }];
+  it('reads who paid what, and doesn\'t ask for the one account', async () => {
+    const f = await read('transaction', 'lunch 20 food half chase checking half ally', { type: 'expense', amount: '20', description: 'lunch', category: 'Food', payments: halves });
+    expect(f.payments).toEqual([{ account: 'chk', amount: '' }, { account: 'sav', amount: '' }]);
+    expect(f.missing).not.toContain('account');
+    expect(f.values.account).toBeUndefined();
+  });
+
+  it('one account said as a payment is just the account; income can\'t be split', async () => {
+    expect((await read('transaction', 'lunch 20 ally', { type: 'expense', amount: '20', description: 'lunch', payments: [{ account: 'ally', amount: '', part: '' }] })).values.account).toBe('sav');
+    const f = await read('transaction', 'salary 20 half chase checking half ally', { type: 'income', amount: '20', payments: halves });
+    expect(f.payments).toBeUndefined();
+    expect(codes(f)).toContain('onePayment');
+  });
+});

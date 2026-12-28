@@ -399,6 +399,96 @@ describe('Smart Fill — a bill for one group tab', () => {
   });
 });
 
+describe('Smart Fill — one purchase paid with several accounts', () => {
+  const pay = (account: string, amount = '', part = '') => ({ account, amount, part });
+  const paying = (payments: ReturnType<typeof pay>[], over: Partial<typeof blank> = {}) => ({ amount: '60', description: 'dinner', category: 'Food', ...over, payments });
+  const codes = (item: FillItem) => item.notes.map((n) => n.code);
+  const form = (item: FillItem) => { if (item.status !== 'form') throw new Error(JSON.stringify(item)); return item; };
+  beforeEach(async () => { await m.sheets.upsertAccount('mock', SID, acct('wal', 'Wallet', 'cash', 200)); m.cache.clearCache(); });
+
+  it('"half cash half chase" fills both accounts; blank amounts share the total equally', async () => {
+    const [item] = await fill('dinner $60, half cash half chase', paying([pay('cash', '', 'half'), pay('chase', '', 'half')]));
+    expect(form(item).form).toMatchObject({ amount: '60', account: '', payments: [{ account: 'wal', amount: '' }, { account: 'chk', amount: '' }] });
+    expect(form(item).asks).toEqual([]);
+    expect(codes(item)).not.toContain('payments');
+  });
+
+  it('works out a percent, a fraction and the rest itself, to the cent', () => {
+    const { paymentAmounts } = m.lib;
+    expect(paymentAmounts(60, [pay('a', '', '30%'), pay('b', '', 'the rest')])).toEqual({ amounts: ['18', ''], unclear: false });
+    expect(paymentAmounts(100, [pay('a', '', 'a third'), pay('b', '', 'two thirds')])).toEqual({ amounts: ['33.33', '66.67'], unclear: false });
+    expect(paymentAmounts(0.99, [pay('a', '', '50%'), pay('b', '', '25%'), pay('c', '', '25%')]).amounts.reduce((x, a) => x + Math.round(Number(a) * 100), 0)).toBe(99);
+    expect(paymentAmounts(60, [pay('a', '20'), pay('b')])).toEqual({ amounts: ['20', ''], unclear: false });
+    expect(paymentAmounts(0, [pay('a', '', 'nửa'), pay('b', '', 'một nửa')])).toEqual({ amounts: ['', ''], unclear: false });
+  });
+
+  it('says so when the text doesn\'t tell how much each one paid', async () => {
+    expect(m.lib.paymentAmounts(60, [pay('a'), pay('b')]).unclear).toBe(true);
+    expect(m.lib.paymentAmounts(60, [pay('a', '', 'most'), pay('b')]).unclear).toBe(true);
+    expect(m.lib.paymentAmounts(0, [pay('a', '', '30%'), pay('b')]).unclear).toBe(true);
+    const [item] = await fill('dinner 60 cash and chase', paying([pay('cash'), pay('chase')]));
+    expect(codes(item)).toContain('payments');
+    const [made] = await fill('dinner 60 cash and chase', paying([pay('cash', '', 'half'), pay('chase', '', 'half')])); // "half" isn't in the text
+    expect(codes(made)).toContain('payments');
+  });
+
+  it('adds the parts up when no total is given', async () => {
+    const [item] = await fill('dinner 20 cash 35 chase', paying([pay('cash', '20'), pay('chase', '35')], { amount: '' }));
+    expect(form(item).form).toMatchObject({ amount: '55', payments: [{ account: 'wal', amount: '20' }, { account: 'chk', amount: '35' }] });
+    expect(codes(item)).not.toContain('amount');
+  });
+
+  it('is never saved by itself', async () => {
+    reads({ ...paying([pay('cash', '', 'half'), pay('chase checking', '', 'half')]), review: false } as never);
+    const res = await call({ text: 'dinner 60 food half cash half chase checking', auto: true });
+    expect(((await res.json()) as FillResponse).items[0].status).toBe('form');
+  });
+
+  it('keeps an unclear account open, and one account can\'t be used twice', async () => {
+    const [item] = await fill('dinner 60 half cash half amex', paying([pay('cash', '', 'half'), pay('amex', '', 'half')]));
+    expect(form(item).form.payments).toEqual([{ account: 'wal', amount: '' }, { account: '', amount: '' }]);
+    expect(form(item).asks).toMatchObject([{ field: 'payment.1', reason: 'unknown', said: 'amex' }]);
+    const [twice] = await fill('dinner 60 half cash half wallet', paying([pay('cash', '', 'half'), pay('wallet', '', 'half')]));
+    expect(form(twice).asks).toMatchObject([{ field: 'payment.1', reason: 'same' }]);
+  });
+
+  it('on a card: asks which account, then saves one grouped purchase and moves both balances', async () => {
+    const [first] = await fill('dinner 60 half cash half amex, gas 5 chase', paying([pay('cash', '', 'half'), pay('amex', '', 'half')]), { amount: '5', description: 'gas', account: 'chase', category: 'Food' });
+    expect(asked(first)).toMatchObject({ field: 'payment.1', said: 'amex' });
+    const ready = await answer(first, 'card');
+    expect(card(ready).lines[0]).toContain('Wallet $30.00 + Sapphire Card $30.00');
+    await save(ready);
+    const rows = (await m.sheets.getTransactions('mock', SID)).filter((x) => x.description === 'dinner');
+    expect(rows.map((x) => [x.account, x.amount])).toEqual([['wal', 30], ['card', 30]]);
+    expect(rows[0].splitGroupId && rows[0].splitGroupId === rows[1].splitGroupId).toBeTruthy();
+    const balance = Object.fromEntries((await m.sheets.getAccounts('mock', SID)).map((a) => [a.id, a.balance]));
+    expect(balance).toMatchObject({ wal: 170, card: 107 });
+  });
+
+  it('parts that don\'t add up are explained, not changed', async () => {
+    const [item] = await fill('dinner 60, 20 cash 20 chase, gas 5 chase', paying([pay('cash', '20'), pay('chase', '20')]), { amount: '5', description: 'gas', account: 'chase', category: 'Food' });
+    expect(item).toMatchObject({ status: 'problem', code: 'paymentsSum', params: { sum: '$40.00', amount: '$60.00' } });
+  });
+
+  it('works for a group tab spending; elsewhere only one account can pay, and it says so', async () => {
+    const [item] = await fill('new york boat 60 half cash half chase', paying([pay('cash', '', 'half'), pay('chase', '', 'half')], { kind: 'tab_spend', tab: 'new york', description: 'boat' }));
+    await save(item);
+    const [tab] = await m.sheets.getFundings('mock', SID);
+    const [s] = m.funding.groupFundingSpends(tab.spendTxIds, await m.sheets.getTransactions('mock', SID));
+    expect(m.funding.spendPayments(s)).toEqual([{ account: 'wal', amount: 30 }, { account: 'chk', amount: 30 }]);
+    const [netflix] = await fill('netflix 15 monthly half cash half chase', paying([pay('cash', '', 'half'), pay('chase', '', 'half')], { kind: 'subscription', description: 'netflix', frequency: 'monthly', category: 'Entertainment' }));
+    expect(codes(netflix)).toContain('onePayment');
+  });
+
+  it('a bill in a group tab\'s form', async () => {
+    const said = { is_bill: true, total: '60', description: 'boat', account: '', category: 'Food', date: '', final_parts: false, tax_rate: '', tax_amount: '', tax_mentioned: false, tax_included: false, tip_amount: '', tip_percent: '', discount: '', fees: '', items: [], payments: [pay('cash', '20'), pay('amex', '', 'rest')] };
+    ai.create.mockResolvedValue({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(said) }] });
+    const { bill, notes } = await (await call({ tab: 'ny', text: 'boat 60, 20 cash and the rest amex' })).json();
+    expect(bill).toMatchObject({ amount: '60', account: '', payments: [{ account: 'wal', amount: '20' }, { account: '', amount: '' }] });
+    expect(notes).toContainEqual({ code: 'account', params: { said: 'amex' } });
+  });
+});
+
 describe('Smart Fill — small checks', () => {
   it('cleans amounts and dates', () => {
     expect(['$1,234.50', '5', 5, '0', '-5', '1e9', '99999999999', 'five', '1.239'].map((x) => m.lib.cleanAmount(x))).toEqual(['1234.5', '5', '5', '', '', '', '', '', '1.24']);

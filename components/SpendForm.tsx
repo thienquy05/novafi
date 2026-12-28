@@ -9,7 +9,7 @@ import { CompactInput, CompactSelect, Segmented } from '@/components/ui/CompactF
 import { amountText, calcBill, emptyBill, typedNumber, type Bill } from '@/lib/billSplit';
 import { roundCents } from '@/lib/calculations';
 import { defaultMyShare, fillShares, hasCustomShares, isRealPool, poolRemaining, shareKey, spendOtherShares, spendPayments, splitCents, type FundingSpend, type SpendInput } from '@/lib/funding';
-import { paymentRows, resolvePayments, samePayments, type PaymentRow } from '@/lib/paymentSplit';
+import { newPaymentRow, paymentRows, resolvePayments, samePayments, type PaymentRow } from '@/lib/paymentSplit';
 import { useTranslation } from '@/lib/i18n/context';
 import type { BillFill } from '@/lib/smartFill';
 import { cn, formatCurrency, formatDate, generateId, today } from '@/lib/utils';
@@ -129,7 +129,10 @@ export function SpendForm({ tab, spend, accounts, categories, defaultAccount, sa
     setBill({ ...rest, lines: lines.length ? lines.map((l) => ({ ...l, id: generateId(), people: l.people.map(idOf) })) : emptyBill(people.filter((p) => p.inTab).map((p) => p.id)).lines });
     setNeedsTax(b.needsTax);
     if (b.description) setNote(b.description);
-    if (b.account && accounts.some((a) => a.value === b.account)) { setAccount(b.account); setPayments(null); }
+    if (b.payments) {
+      setPayments(b.payments.map((p) => newPaymentRow(generateId(), accounts.some((a) => a.value === p.account) ? p.account : '', p.amount)));
+      setDetails(true); // what each one paid must be in view
+    } else if (b.account && accounts.some((a) => a.value === b.account)) { setAccount(b.account); setPayments(null); }
     if (b.category) setCategory(b.category);
     if (b.date) setDate(b.date);
   }

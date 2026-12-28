@@ -2,8 +2,9 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { billParticipants, myBillShare, roundCents } from '@/lib/calculations';
 import {
   allocateCents, defaultMyShare, fillShares, hasCustomShares, participantOverpaid, participantOwed, participantRepaid,
-  planSpendEdit, planSpendRemoval, spendOtherShares, spendReimbursement, totalContribution, type FundingSpend,
+  planSpendEdit, planSpendRemoval, spendOtherShares, spendPayments, spendReimbursements, totalContribution, type FundingSpend,
 } from '@/lib/funding';
+import { paymentGroupOf, samePayments } from '@/lib/paymentSplit';
 import { isOneOffSplit, planSplitGroupEdit, resolveSplit } from '@/lib/splits';
 import { formatCurrency, generateId } from '@/lib/utils';
 import { t } from '@/lib/i18n';
@@ -11,7 +12,8 @@ import { fold, nameMatches } from '@/lib/ai/tools';
 import { OWNED_CATEGORIES, buildLinks, myShareIdOf, splitGroupOf, type RowLink } from '@/lib/ai/links';
 import { pickAction, planUndo, rowName, type Cell, type RowChange } from '@/lib/ai/history';
 import {
-  ACCOUNT, PlanError, accountOf, amountOf, categoriesOf, categoryOf, dayOf, has, isMeWord, needRead, numOf, personIn, personOf, post, str, tabOf, ymd,
+  ACCOUNT, PAYMENTS, PlanError, accountOf, amountOf, categoriesOf, categoryOf, dayOf, has, isMeWord, needRead, numOf, paidText, paymentsIn, personIn, personOf, post, scalePayments,
+  str, tabOf, ymd,
   type ActionRequest, type Ctx, type Draft,
 } from '@/lib/ai/actionCore';
 import { billOf } from '@/lib/ai/actions-records';
@@ -62,7 +64,8 @@ export const EDIT_TOOLS = [
         description: { type: 'string' },
         date: { type: 'string', description: 'YYYY-MM-DD' },
         amount: { type: 'number', description: 'The whole bill.' },
-        account: ACCOUNT('Account or card it was paid with'),
+        account: ACCOUNT('The one account or card it was paid with'),
+        payments: PAYMENTS,
         my_share: { type: 'number', description: 'The user\'s own part.' },
         shares: SHARES,
       },
@@ -172,7 +175,7 @@ const recategorize = (transactions: CategoryUpdate[], splits: CategoryUpdate[]):
 
 // ── Bulk category ─────────────────────────────────────────────────────────────
 
-type BulkItem = { key: string; date: string; desc: string; from: string; amount: number; tx?: Transaction; splits: Split[] };
+type BulkItem = { key: string; date: string; desc: string; from: string; amount: number; /** The user's own row; several when several accounts paid. */ txs: Transaction[]; splits: Split[] };
 
 function bulkEditCategory(c: Ctx, i: Record<string, unknown>): Draft {
   // A shared expense must be recognised as one; without these reads it could be missed.
@@ -210,13 +213,17 @@ function bulkEditCategory(c: Ctx, i: Record<string, unknown>): Draft {
       items.set(item.key, item);
     }
   };
-  const addTx = (tx: Transaction, splits: Split[] = []) => add({ key: tx.id, date: tx.date, desc: tx.description, from: tx.category, amount: tx.amount, tx, splits });
+  const addTx = (tx: Transaction, splits: Split[] = []) => {
+    const link = links.get(tx.id);
+    const rows = link?.kind === 'tab_spend' ? transactions.filter((x) => x.type === 'expense' && link.spend.txIds.includes(x.id)) : paymentGroupOf(tx, transactions) ?? [tx];
+    add({ key: rows[0].id, date: tx.date, desc: tx.description, from: rows.find((x) => x.category !== to)?.category ?? to, amount: sum(rows.map((x) => x.amount)), txs: rows, splits });
+  };
   /** A split group: the user's own row plus the label every member carries. Returns false when the user has no share in it. */
   const addSplit = (s: Split): boolean => {
     const group = splitGroupOf(c.env.splits, s);
     const mine = txs.get(myShareIdOf(group) ?? '');
     if (mine) addTx(mine, group);
-    else if (withOthers) add({ key: `split:${group[0].id}`, date: s.date, desc: s.billName, from: group.find((x) => x.category !== to)?.category ?? to, amount: 0, splits: group });
+    else if (withOthers) add({ key: `split:${group[0].id}`, date: s.date, desc: s.billName, from: group.find((x) => x.category !== to)?.category ?? to, amount: 0, txs: [], splits: group });
     else return false;
     return true;
   };
@@ -273,7 +280,7 @@ function bulkEditCategory(c: Ctx, i: Record<string, unknown>): Draft {
   if (!list.length) throw new PlanError(already ? `nothing to change: all ${already} already have the category "${to}"` : 'no expense matches; check the filters with find_transactions');
   if (list.length > MAX_BULK) throw new PlanError(`that is ${list.length} items; change at most ${MAX_BULK} at a time (narrow the dates)`);
 
-  const updates = list.flatMap((x) => (x.tx && x.tx.category !== to ? [{ id: x.tx.id, from: x.tx.category, to }] : []));
+  const updates = list.flatMap((x) => x.txs.filter((r) => r.category !== to).map((r) => ({ id: r.id, from: r.category, to })));
   const labels = list.flatMap((x) => x.splits.filter((s) => s.category !== to).map((s) => ({ id: s.id, from: s.category, to })));
   const groups = new Map<string, number[]>();
   for (const x of list) groups.set(x.from, [...(groups.get(x.from) ?? []), x.amount]);
@@ -304,7 +311,7 @@ function spendOf(c: Ctx, id: unknown): { f: Funding; s: FundingSpend; rows: Tran
   return { f: link.tab, s: link.spend, rows: c.env.data.transactions.filter((x) => link.spend.txIds.includes(x.id)) };
 }
 
-const spendLine = (c: Ctx, s: FundingSpend) => c.tr('nova.lineSpend', { amount: c.money(s.amount), desc: s.description, account: c.acct(s.chargedAccount), date: s.date, mine: c.money(s.myShare) });
+const spendLine = (c: Ctx, s: FundingSpend) => c.tr('nova.lineSpend', { amount: c.money(s.amount), desc: s.description, account: paidText(c, spendPayments(s)), date: s.date, mine: c.money(s.myShare) });
 const othersOf = (f: Funding) => f.participants.filter((p) => !p.isMe);
 
 /**
@@ -335,7 +342,9 @@ function editGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
   const amount = has(i.amount) ? amountOf(i.amount) : s.amount;
   const date = has(i.date) ? dayOf(i.date, 'date') : s.date;
   const description = str(i.description, 100) || s.description;
-  const account = has(i.account) ? accountOf(c, i.account).id : s.chargedAccount;
+  const oldPaid = spendPayments(s);
+  const paid = paymentsIn(c, i.payments, amount) ?? (has(i.account) ? [{ account: accountOf(c, i.account).id, amount }] : scalePayments(oldPaid, amount));
+  const several = paid.length > 1;
   const custom = hasCustomShares(f, s.key);
   const oldOthers = f.autoSplit ? spendOtherShares(f, s.key, roundCents(s.amount - s.myShare)) : [];
 
@@ -352,16 +361,16 @@ function editGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
   if (description !== s.description) lines.push(change(c, 'description', s.description, description));
   if (date !== s.date) lines.push(change(c, 'date', s.date, date));
   if (amount !== s.amount) lines.push(change(c, 'amount', c.money(s.amount), c.money(amount)));
-  if (account !== s.chargedAccount) lines.push(change(c, 'account', c.acct(s.chargedAccount), c.acct(account)));
+  if (several || oldPaid.length > 1 ? !samePayments(paid, oldPaid) : paid[0].account !== oldPaid[0].account) lines.push(change(c, 'account', paidText(c, oldPaid), paidText(c, paid)));
   if (mine > 0 && (category !== s.category || s.myShare <= 0)) lines.push(change(c, 'category', s.myShare > 0 ? s.category : '', category));
   const title = c.tr('nova.titleEditSpend', { tab: f.description });
-  const own = rows.find((x) => x.type === 'expense');
-  const input = { amount, mine, account, description, date, category, otherShares };
+  const own = rows.filter((x) => x.type === 'expense');
+  const input = { amount, mine, account: paid[0].account, payments: several ? paid : undefined, description, date, category, otherShares };
   const sameShares = mine === s.myShare && (!otherShares || otherShares.every((x, n) => x === oldOthers[n]));
 
   if (sameShares && lines.length === 1) throw new PlanError('nothing to change');
-  if (own && sameShares && lines.length === 2 && category !== s.category) {
-    return { title, lines: [...lines, c.tr('nova.lineCategoryOnly')], risky: true, request: recategorize([{ id: own.id, from: own.category, to: category }], []), guard: rows };
+  if (own.length && sameShares && lines.length === 2 && category !== s.category) {
+    return { title, lines: [...lines, c.tr('nova.lineCategoryOnly')], risky: true, request: recategorize(own.map((x) => ({ id: x.id, from: x.category, to: category })), []), guard: rows };
   }
 
   const plan = planSpendEdit(f, s, input, c.env.data.transactions, c.tr('funding.reimburseDefault', { desc: description }));
@@ -373,11 +382,12 @@ function editGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
     const next = spendOtherShares(plan.funding, key, roundCents(amount - mine));
     lines.push(...capped(c, othersOf(f).flatMap((p, n) => (next[n] === oldOthers[n] ? [] : [c.tr('nova.lineShare', { name: p.name, from: c.money(oldOthers[n]), to: c.money(next[n]) })]))));
   }
-  const paidBack = spendReimbursement(f, s.key);
-  const paidBackNow = spendReimbursement(plan.funding, key);
-  if (paidBack && !paidBackNow) lines.push(c.tr('nova.lineReimburseDropped'));
-  else if (paidBack && paidBackNow && (paidBack.amount !== paidBackNow.amount || paidBack.account !== paidBackNow.account)) {
-    lines.push(c.tr(paidBackNow.noTransfer ? 'nova.lineReimburseMarkUpdated' : 'nova.lineReimburseUpdated', { amount: c.money(paidBackNow.amount), account: c.acct(paidBackNow.account) }));
+  const paidBack = spendReimbursements(f, s.key);
+  const paidBackNow = spendReimbursements(plan.funding, key);
+  if (paidBack.length && !paidBackNow.length) lines.push(c.tr('nova.lineReimburseDropped'));
+  for (const r of paidBackNow) {
+    if (paidBack.some((x) => x.amount === r.amount && x.account === r.account)) continue;
+    lines.push(c.tr(r.noTransfer ? 'nova.lineReimburseMarkUpdated' : 'nova.lineReimburseUpdated', { amount: c.money(r.amount), account: c.acct(r.account) }));
   }
   const after = settle(c, f, plan.funding);
   return { title, lines: [...lines, ...after.lines], risky: true, request: post('/api/funding', { ...plan, funding: after.funding }), base: { funding: f }, guard: { rows, effects: after.lines } };
@@ -387,15 +397,14 @@ function deleteGroupSpending(c: Ctx, i: Record<string, unknown>): Draft {
   const { f, s, rows } = spendOf(c, i.spending_id);
   const plan = planSpendRemoval(f, s);
   checkShares(f, plan.funding, -roundCents(s.amount - (f.participants.some((p) => p.isMe) ? 0 : s.myShare)));
-  const lines = [spendLine(c, s), c.tr('nova.lineBackTo', { amount: c.money(s.amount), account: c.acct(s.chargedAccount) })];
+  const lines = [spendLine(c, s), ...spendPayments(s).map((p) => c.tr('nova.lineBackTo', { amount: c.money(p.amount), account: c.acct(p.account) }))];
   if (f.autoSplit) {
     lines.push(...capped(c, plan.funding.participants.flatMap((p, n) => {
       const was = f.participants[n].contributed;
       return was === p.contributed ? [] : [c.tr('nova.lineTabShare', { name: p.isMe ? c.tr('funding.me') : p.name, from: c.money(was), to: c.money(p.contributed) })];
     })));
   }
-  const paidBack = spendReimbursement(f, s.key);
-  if (paidBack) lines.push(c.tr(paidBack.noTransfer ? 'nova.lineReimburseUnmarked' : 'nova.lineReimburseReversed', { amount: c.money(paidBack.amount), account: c.acct(paidBack.account) }));
+  for (const r of spendReimbursements(f, s.key)) lines.push(c.tr(r.noTransfer ? 'nova.lineReimburseUnmarked' : 'nova.lineReimburseReversed', { amount: c.money(r.amount), account: c.acct(r.account) }));
   const after = settle(c, f, plan.funding);
   return { title: c.tr('nova.titleDeleteSpend', { tab: f.description }), lines: [...lines, ...after.lines], risky: true, request: post('/api/funding', { ...plan, funding: after.funding }), base: { funding: f }, guard: { rows, effects: after.lines } };
 }

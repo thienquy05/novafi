@@ -312,6 +312,10 @@
     "saveFailed": "Chưa chắc đã lưu được. Xem trang Giao dịch trước khi lưu lại để không bị thêm hai lần."
   },
   "smartFill": {
+    "note_payments": "nội dung không nói rõ mỗi tài khoản trả bao nhiêu",
+    "note_onePayment": "ở đây chỉ dùng được một tài khoản",
+    "need_payment": "Tài khoản nào trả phần {n}?",
+    "problem_paymentsSum": "Các tài khoản trả tổng cộng {sum}, nhưng tổng hóa đơn là {amount}.",
     "autoShort": "Gửi cho AI. Mục rõ ràng được lưu ngay.",
     "confirmLong": "Chưa lưu gì cho đến khi bạn xác nhận.",
     "autoLong": "Một khoản chi, thu, chuyển tiền hoặc gói đăng ký rõ ràng được lưu ngay và có thể hoàn tác. Mục khác chờ bạn đồng ý.",

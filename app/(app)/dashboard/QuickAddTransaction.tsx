@@ -12,7 +12,7 @@ import { ensureResources } from '@/lib/client/store';
 import { clearFill, mergeFill, type FillAsk, type FillForm } from '@/lib/smartFill';
 import { generateId, today, formatCurrency, parseTagInput } from '@/lib/utils';
 import { evaluatePaymentSafety, isOverdraftAssessable } from '@/lib/calculations';
-import { buildPaymentTxs, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
+import { buildPaymentTxs, newPaymentRow, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
 import type { Account, Bill, Transaction } from '@/types';
 import { useCategories } from '@/hooks/useCategories';
 import { useTranslation } from '@/lib/i18n/context';
@@ -116,18 +116,22 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
   function handleFill(fill: FillForm, missing: FillAsk[]) {
     const next = mergeFill(form, fill, filled, today());
     setForm(next.form);
+    // Several accounts paid, or an earlier reading that said so is replaced.
+    if (fill.payments) { setPayments(fill.payments.map((p) => newPaymentRow(generateId(), p.account, p.amount))); next.filled.add('payments'); }
+    else if (fill.type !== 'expense' || fill.account || filled.has('payments')) setPayments(null);
     setFilled(next.filled);
     setAsks(missing);
   }
 
   function handleCards() {
     setForm(clearFill(form, filled, today()));
+    if (filled.has('payments')) setPayments(null);
     setFilled(new Set());
     setAsks([]);
   }
 
   /** Nothing typed or chosen by hand: only then may a clear sentence be saved without using the form. */
-  const untouched = !form.tags && !payments && (form.type === 'expense' || filled.size > 0) && (form.date === today() || filled.has('date'))
+  const untouched = !form.tags && (!payments || filled.has('payments')) && (form.type === 'expense' || filled.size > 0) && (form.date === today() || filled.has('date'))
     && (['amount', 'description', 'category', 'account', 'toAccount'] as const).every((k) => !form[k] || filled.has(k));
 
   /** "Which account?" under a field Smart Fill couldn't find, until it has a value. */
@@ -293,7 +297,11 @@ export function QuickAddTransaction({ accounts: accountsProp, bills: billsProp, 
             {form.type === 'expense' && (
               <PaymentSplit
                 className="col-span-2" rows={payments} total={total} account={form.account} accounts={payFrom}
-                onChange={(rows, account) => { setPayments(rows); if (account !== undefined) edit('account', account); }}
+                onChange={(rows, account) => {
+                  setPayments(rows);
+                  setFilled(new Set([...filled].filter((x) => x !== 'payments' && !(account !== undefined && x === 'account'))));
+                  if (account !== undefined) setForm((f) => ({ ...f, account }));
+                }}
               />
             )}
             {form.type === 'transfer' && (

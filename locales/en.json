@@ -312,6 +312,10 @@
     "saveFailed": "We couldn't confirm this was saved. Check Transactions before saving again, so it isn't added twice."
   },
   "smartFill": {
+    "note_payments": "the text doesn't say how much each account paid",
+    "note_onePayment": "only one account can be used for this here",
+    "need_payment": "Which account paid part {n}?",
+    "problem_paymentsSum": "The accounts paid {sum} together, but the total is {amount}.",
     "autoShort": "Sent to AI. Clear entries save right away.",
     "confirmLong": "Nothing is saved until you confirm.",
     "autoLong": "One clear expense, income, transfer or subscription saves right away, and you can undo it. Anything else waits for your OK.",

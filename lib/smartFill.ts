@@ -35,13 +35,17 @@ export type FillDraft = {
   target: string;
   /** Who owes what ("me" = the user); amount '' = an equal part of what is left. */
   shares: { name: string; amount: string }[];
+  /** Several accounts paid for one thing (else empty, and `account` is used). `part` = how much of it, as said ("half", "30%"). */
+  payments: { account: string; amount: string; part: string }[];
   /** Names the user agreed to add to their people list. */
   newPeople: string[];
 };
 
-export type FillField = 'amount' | 'description' | 'account' | 'to' | 'category' | 'date' | 'frequency' | 'direction' | 'person' | 'tab' | 'target' | `share.${number}`;
+export type FillField = 'amount' | 'description' | 'account' | 'to' | 'category' | 'date' | 'frequency' | 'direction' | 'person' | 'tab' | 'target' | `share.${number}` | `payment.${number}`;
 /** Something to double-check, worded by the screen (smartFill.note_<code>). */
-export type FillNote = { code: 'match' | 'categoryPast' | 'categoryAi' | 'amount' | 'date' | 'photo' | 'who' | 'account' | 'newPerson' | 'unused'; params?: Record<string, string> };
+export type FillNote = { code: 'match' | 'categoryPast' | 'categoryAi' | 'amount' | 'date' | 'photo' | 'who' | 'account' | 'newPerson' | 'unused' | 'payments' | 'onePayment'; params?: Record<string, string> };
+/** What one account pays. account '' = not clear which one; amount '' = an equal part of what the others leave. */
+export type FillPayment = { account: string; amount: string };
 /** The one field that is still needed. */
 export type FillAsk = {
   field: FillField;
@@ -51,7 +55,7 @@ export type FillAsk = {
   /** `said` may be added as a new person. */
   canAdd?: boolean;
 };
-export type FillForm = { type: 'expense' | 'income' | 'transfer'; amount: string; description: string; category: string; account: string; toAccount: string; date: string };
+export type FillForm = { type: 'expense' | 'income' | 'transfer'; amount: string; description: string; category: string; account: string; toAccount: string; date: string; /** Set when several accounts paid; `account` is then ''. */ payments?: FillPayment[] };
 export type FillCard = Pick<ActionCard, 'fp' | 'tool' | 'input' | 'title' | 'lines'>;
 export type FillItem = { draft: FillDraft; notes: FillNote[] } & (
   | { status: 'form'; form: FillForm; asks: FillAsk[] }
@@ -64,6 +68,8 @@ export type FillResponse = { items: FillItem[]; /** The text held more than MAX_
 /** A bill read for one open group tab's spending form. '' = not said: the form keeps what it has. */
 export type BillFill = {
   amount: string; description: string; account: string; category: string; date: string;
+  /** Set when several accounts paid; `account` is then ''. */
+  payments?: FillPayment[];
   mode: 'equal' | 'amounts' | 'items';
   /** amounts mode: participant id → part, as typed. Someone missing gets an equal part of the rest. */
   amounts: Record<string, string>;
@@ -85,6 +91,11 @@ export function answerDraft(d: FillDraft, field: FillField, value: string): Fill
   if (field.startsWith('share.')) {
     const at = Number(field.slice(6));
     next.shares = d.shares.map((s, i) => (i === at ? { ...s, name: v } : s));
+    return next;
+  }
+  if (field.startsWith('payment.')) {
+    const at = Number(field.slice(8));
+    next.payments = d.payments.map((p, i) => (i === at ? { ...p, account: v } : p));
     return next;
   }
   if (field === 'category') return { ...next, category: v, categoryFrom: 'set' };

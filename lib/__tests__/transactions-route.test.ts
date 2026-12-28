@@ -337,3 +337,39 @@ describe('split reconciliation (linked cash rows edited/deleted here)', () => {
       expect.objectContaining({ id: 'sp1', repaidAmount: 0, repaymentTxIds: [] }));
   });
 });
+
+describe('/api/transactions — one purchase paid with several accounts', () => {
+  const parts = (group: string) => [makeTx({ id: 'n1', amount: 30, account: 'cash', splitGroupId: group }), makeTx({ id: 'n2', amount: 30, account: 'card', splitGroupId: group })];
+  const balances = () => Object.fromEntries(((sheets.persistChangedAccounts as ReturnType<typeof vi.fn>).mock.calls[0][3] as Account[]).map((a) => [a.id, a.balance]));
+  beforeEach(() => {
+    (sheets.getAccounts as ReturnType<typeof vi.fn>).mockResolvedValue([makeAccount({ id: 'cash', type: 'cash', balance: 100 }), makeAccount({ id: 'card', type: 'credit', balance: 0 })]);
+    (sheets.getFundings as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  });
+
+  it('charges each account its part, and gives it back when deleted as a whole', async () => {
+    await POST(req('POST', { splits: parts('g') }));
+    expect(balances()).toEqual({ cash: 70, card: 30 });
+    vi.clearAllMocks();
+    (sheets.getTransactions as ReturnType<typeof vi.fn>).mockResolvedValue(parts('g'));
+    await DELETE(req('DELETE', { groupId: 'g' }));
+    expect(sheets.deleteTransaction).toHaveBeenCalledTimes(2);
+    expect(balances()).toEqual({ cash: 130, card: -30 });
+  });
+
+  it('replaces a group in one go', async () => {
+    (sheets.getTransactions as ReturnType<typeof vi.fn>).mockResolvedValue(parts('g'));
+    await POST(req('POST', { splits: [makeTx({ id: 'one', amount: 60, account: 'cash' })], replaceGroupId: 'g' }));
+    expect(balances()).toEqual({ cash: 70, card: -30 });
+  });
+
+  it('leaves a group tab\'s rows to the tab: nothing is written', async () => {
+    (sheets.getFundings as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 'f', spendTxIds: ['s1'] }]);
+    const answers = await Promise.all([
+      DELETE(req('DELETE', { groupId: 'tab:g' })),
+      POST(req('POST', { splits: parts('x'), replaceGroupId: 'tab:g' })),
+      POST(req('POST', { splits: parts('x'), replaceId: 's1' })),
+    ]);
+    expect(answers.map((r) => r.status)).toEqual([409, 409, 409]);
+    for (const write of [sheets.deleteTransaction, sheets.addTransactions, sheets.persistChangedAccounts]) expect(write).not.toHaveBeenCalled();
+  });
+});

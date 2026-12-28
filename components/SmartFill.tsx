@@ -26,9 +26,9 @@ type Entry = { id: number; item: FillItem; status: ActionStatus; /** Why the car
 
 /** The question for a missing field, with the reason when there is one. */
 export function askText(t: T, ask: FillAsk, isTransfer: boolean): string {
-  const field = ask.field.startsWith('share.') ? 'person' : ask.field === 'account' && isTransfer ? 'from' : ask.field;
+  const field = ask.field.startsWith('share.') ? 'person' : ask.field.startsWith('payment.') ? 'payment' : ask.field === 'account' && isTransfer ? 'from' : ask.field;
   const why = ask.reason === 'missing' ? '' : `${t(`smartFill.why_${ask.reason}`, { said: ask.said })} `;
-  return why + t(`smartFill.need_${field}`);
+  return why + t(`smartFill.need_${field}`, field === 'payment' ? { n: Number(ask.field.slice(8)) + 1 } : undefined);
 }
 
 /** What to double-check, as one short line. `asks` adds why a field stayed empty. */
@@ -188,7 +188,7 @@ export function SmartFill({ onForm, onBill, tab, form, onFields, placeholder, on
           setFields(done.check);
           setFormNotes(fill.notes);
         }
-        const nothing = !fill || !(Object.keys(fill.values).length || fill.people.length || fill.lines.length);
+        const nothing = !fill || !(Object.keys(fill.values).length || fill.people.length || fill.lines.length || fill.payments);
         setInfo(t(nothing ? 'formFill.nothing' : !form.editing ? 'smartFill.filled' : done?.changes.length ? 'formFill.changed' : 'formFill.same'));
         return;
       }
