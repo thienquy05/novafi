@@ -191,9 +191,24 @@ export async function ensureResources<K extends BatchKey>(
   await Promise.all(awaiting);
 
   const out = {} as Record<string, unknown>;
+  const dropped: K[] = [];
   for (const k of keys) {
     const e = mem.get(k);
     if (e) out[k] = e.data;
+    else dropped.push(k);
+  }
+  // A write that finished while we were waiting clears the cache, including keys
+  // that were fresh enough not to be fetched. Read those now: a page must never
+  // be handed a missing resource.
+  if (dropped.length > 0) {
+    const data = await fetcher(dropped);
+    const ts = Date.now();
+    for (const k of dropped) {
+      out[k] = data[k];
+      mem.set(k, { data: data[k], ts });
+    }
+    persist();
+    notify();
   }
   return out as Pick<BatchData, K>;
 }

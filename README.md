@@ -41,6 +41,7 @@ Your command center — a single screen that answers "how am I doing?"
   | Spending consistency | 10 |
 
 - **Quick Add** — log income or an expense without leaving the page.
+- **Split payment** — pay one expense from several accounts (half cash, half card). Tap **Pay with more than one account** in Quick Add, the transaction form, a bill payment, or a group tab spend, or just tell Nova or Smart Fill. An amount left empty takes an equal part of what's left. It stays one entry in your list: open it to see what each account paid; editing, deleting, and undoing always cover the whole purchase.
 
 ### Accounts
 Checking, savings, credit, investment, and loan accounts in one place. Color-coded cards with institution and last-4. Balances are **transaction-driven**: every add / edit / delete reverses or re-applies its exact balance effect, so the numbers always reconcile.
