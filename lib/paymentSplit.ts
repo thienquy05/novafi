@@ -83,6 +83,39 @@ export function spreadPayments(amounts: number[], payments: PaymentPart[]): Paym
   });
 }
 
+/**
+ * Who shares a bill, against the accounts that paid it (the totals must match): each other
+ * person's part comes from ONE account whenever one still has enough, because a part from two
+ * accounts means two things they owe. The user's own part takes whatever is left.
+ * `kept[i]` = how that person's part is recorded now; it stays that way if it still fits.
+ */
+export function payShares(mine: number, others: number[], payments: PaymentPart[], kept: (PaymentPart[] | null)[] = []): { mine: PaymentPart[]; others: PaymentPart[][] } {
+  const pots = payments.map((p) => ({ account: p.account, left: cents(p.amount) }));
+  const potOf = (account: string) => pots.find((p) => p.account === account);
+  const out: PaymentPart[][] = others.map(() => []);
+  const open: number[] = [];
+  others.forEach((_, i) => {
+    const now = kept[i]?.length ? paymentsOf(kept[i]) : null;
+    if (!now || !now.every((x) => (potOf(x.account)?.left ?? 0) >= cents(x.amount))) { open.push(i); return; }
+    for (const x of now) potOf(x.account)!.left -= cents(x.amount);
+    out[i] = now;
+  });
+  // The biggest parts first, each from the account it fits most tightly.
+  for (const i of open.sort((a, b) => others[b] - others[a])) {
+    let need = cents(others[i]);
+    const bySize = [...pots].sort((a, b) => a.left - b.left);
+    const fits = bySize.find((p) => p.left >= need);
+    for (const pot of fits ? [fits] : bySize.reverse()) {
+      const take = Math.min(need, pot.left);
+      if (take <= 0) continue;
+      pot.left -= take;
+      need -= take;
+      out[i].push({ account: pot.account, amount: take / 100 });
+    }
+  }
+  return { mine: spreadPayments([mine], pots.map((p) => ({ account: p.account, amount: p.left / 100 })))[0], others: out };
+}
+
 /** What each account paid over some rows, in row order. */
 export function paymentsOf(rows: Pick<Transaction, 'account' | 'amount'>[]): PaymentPart[] {
   const sums = new Map<string, number>();

@@ -549,6 +549,9 @@
     "partTip": "{x} tip"
   },
   "payment": {
+    "splitLocked": "This is your share of a split with people. Change it in Splits.",
+    "paidBack": "{name} already paid part of this back, so these accounts can't be changed that way.",
+    "fromAccount": "From {account}",
     "title": "Split payment",
     "start": "Pay with more than one account",
     "one": "Use one account",

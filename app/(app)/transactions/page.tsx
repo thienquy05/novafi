@@ -25,7 +25,7 @@ import { formatCurrency, formatCompact, formatDate, generateId, today, dateLocal
 import { transactionsToCsv } from '@/lib/csv';
 import { calcLoanRemaining } from '@/lib/calculations';
 import { peekCache, ensureResources } from '@/lib/client/store';
-import { buildSplitTx, groupSplits, isOneOffSplit, newOneOffGroupId, planSplitGroupEdit, resolveSplit, splitRemaining, type SplitGroup } from '@/lib/splits';
+import { buildSplitTx, groupSplits, isOneOffSplit, myShareRows, planSplitExpense, planSplitGroupEdit, splitPayments, PaidBackError, resolveSplit, splitRemaining, type SplitGroup } from '@/lib/splits';
 import { validateSplit, buildSplitTransactions, groupLedgerItems, type SplitLine, type SplitGroupView } from '@/lib/tx-split';
 import { buildPaymentTxs, isPaymentSplit, isTabGroup, mergePaymentSplits, newPaymentRow, paidWithSeveral, paymentRows, paymentsOf, resolvePayments, type PaymentRow } from '@/lib/paymentSplit';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -151,6 +151,11 @@ const EMPTY_SPLIT_EXPENSE = {
   myShare: '',
 };
 type SplitParticipant = { key: string; contactId: string; amount: string; newName: string };
+/** Several real accounts paid this split (a blank one is a note without an account). */
+function splitPaidWithSeveral(group: Split[], myRows: Transaction[]): boolean {
+  const paid = splitPayments(group, myRows);
+  return paid.length > 1 && paid.every((p) => p.account);
+}
 function emptyParticipant(): SplitParticipant {
   return { key: generateId(), contactId: '', amount: '', newName: '' };
 }
@@ -250,6 +255,8 @@ export default function TransactionsPage() {
   const [splitsOpen, setSplitsOpen] = useState(false);
   const [showSplitExpense, setShowSplitExpense] = useState(false);
   const [splitExpenseForm, setSplitExpenseForm] = useState(EMPTY_SPLIT_EXPENSE);
+  // The accounts that paid the split expense, when there are several (null = `splitExpenseForm.account`).
+  const [splitPayRows, setSplitPayRows] = useState<PaymentRow[] | null>(null);
   // The open form's category was chosen (not just the form's default), so "Your usual" leaves it alone.
   const [categoryPicked, setCategoryPicked] = useState(false);
   const [splitParticipants, setSplitParticipants] = useState<SplitParticipant[]>([emptyParticipant()]);
@@ -342,16 +349,18 @@ export default function TransactionsPage() {
       if (l.principalTxId) s.add(l.principalTxId);
       for (const id of l.repaymentTxIds ?? []) if (id) s.add(id);
     }
+    // Several rows when several accounts paid it.
+    const shareRows = new Map([...new Set(splits.map((sp) => sp.myShareTxId))].filter((id) => !!id).map((id) => [id!, myShareRows([{ myShareTxId: id }], transactions).map((x) => x.id)]));
     for (const sp of splits) {
       if (sp.frontedTxId) s.add(sp.frontedTxId);
       if (sp.settleTxId) s.add(sp.settleTxId);
       // Your own share expense too: deleting it here would orphan the group's
       // myShareTxId link — it's managed from the split group editor.
-      if (sp.myShareTxId) s.add(sp.myShareTxId);
+      for (const row of shareRows.get(sp.myShareTxId ?? '') ?? []) s.add(row);
       for (const id of sp.repaymentTxIds ?? []) if (id) s.add(id);
     }
     return s;
-  }, [loans, splits]);
+  }, [loans, splits, transactions]);
   // Purchases paid with several accounts, by group id: always every part, also when a
   // filter shows only some of them.
   const severalGroups = useMemo(() => {
@@ -487,6 +496,7 @@ export default function TransactionsPage() {
     // One part of a payment made with several accounts: the whole purchase opens.
     const group = tx.splitGroupId ? severalGroups.get(tx.splitGroupId) : undefined;
     if (group && !isPaymentSplit(group)) { toast(t(isTabGroup(tx.splitGroupId) ? 'payment.tabLocked' : 'payment.linkedLocked'), 'error'); return; }
+    if (group?.some((x) => managedTxIds.has(x.id))) { toast(t('payment.splitLocked'), 'error'); return; }
     const parts = group ? paymentsOf(group) : [];
     if (group) tx = { ...group[0], amount: roundCents(group.reduce((s, x) => s + x.amount, 0)) };
     setEditTarget(tx);
@@ -1298,6 +1308,7 @@ export default function TransactionsPage() {
     setEditingGroupKey(null);
     setEditingGroupSplits([]);
     setSplitExpenseForm(EMPTY_SPLIT_EXPENSE);
+    setSplitPayRows(null);
     setSplitParticipants([emptyParticipant()]);
     setShowSplitExpense(true);
   }
@@ -1352,51 +1363,28 @@ export default function TransactionsPage() {
       .filter((p) => p.amount > 0);
     if (resolved.length === 0) { toast(t('bills.splitExpenseNeedPeople'), 'error'); return; }
     const othersTotal = roundCents(resolved.reduce((s, p) => s + p.amount, 0));
+    const paid = splitPayRows ? resolvePayments(total, splitPayRows) : null;
+    if (paid?.issue) return;
 
     setSavingSplitExpense(true);
     const { date, account, category } = splitExpenseForm;
-    const groupId = newOneOffGroupId();
-    const created: Split[] = [];
+    const { requests, splits: created } = planSplitExpense({
+      description, date, category, myShare,
+      people: resolved.map((p) => ({ contactId: p.contact.id, name: p.contact.name, amount: p.amount })),
+      payments: paid?.parts ?? [{ account, amount: total }],
+      frontedDescription: (name) => t('bills.txFronted', { name, bill: description }),
+    });
     try {
-      // Your share is the only real expense; the rest is fronted (see buildSplitTx).
-      // Its id is denormalized onto every member as `myShareTxId` so a later
-      // group-edit can find and reconcile it.
-      let myShareTxId = '';
-      if (myShare > 0) {
-        const tx: Transaction = {
-          id: generateId(), date, description, amount: myShare,
-          type: 'expense', category, account, createdAt: new Date().toISOString(),
-        };
-        const txRes = await fetch('/api/transactions', { method: 'POST', body: JSON.stringify(tx), headers: { 'Content-Type': 'application/json' } });
-        if (!txRes.ok) throw new Error();
-        myShareTxId = tx.id;
-      }
-      // Post each participant's split sequentially — every fronted transfer mutates
-      // the same account balance server-side, so parallel writes would race.
-      for (const p of resolved) {
-        const frontedTx = account
-          ? buildSplitTx('cashOut', p.amount, account, t('bills.txFronted', { name: p.contact.name, bill: description }), date)
-          : null;
-        const split: Split = {
-          id: generateId(), billId: groupId, billName: description,
-          contactId: p.contact.id, contactName: p.contact.name, amount: p.amount,
-          category, account, date, settled: false, settledDate: '',
-          repaidAmount: 0, repaymentTxIds: [],
-          frontedTxId: frontedTx?.id ?? '', settleTxId: '', myShareTxId,
-        };
-        const sRes = await fetch('/api/splits', {
-          method: 'POST',
-          body: JSON.stringify(frontedTx ? { split, tx: frontedTx } : split),
-          headers: { 'Content-Type': 'application/json' },
-        });
-        if (!sRes.ok) throw new Error();
-        created.push(split);
+      // Sequentially: each fronted transfer moves the same account balance server-side.
+      for (const { method, path, body } of requests) {
+        const res = await fetch(path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+        if (!res.ok) throw new Error();
       }
       setSplits((prev) => [...created, ...prev]);
       setShowSplitExpense(false);
       // Refresh balances/ledger when cash was fronted out of an account.
-      if (account) load();
-      toast(t('bills.toastSplitExpense', { n: created.length, amount: formatCurrency(othersTotal) }), 'success');
+      if (account || paid) load();
+      toast(t('bills.toastSplitExpense', { n: resolved.length, amount: formatCurrency(othersTotal) }), 'success');
     } catch {
       toast(t('bills.toastFailedSplit'), 'error');
       await load();
@@ -1468,25 +1456,33 @@ export default function TransactionsPage() {
     setSplitPaybackFor(null);
     setEditingGroupKey(group.key);
     setEditingGroupSplits(group.splits);
-    const myShareTxId = group.splits.find((s) => s.myShareTxId)?.myShareTxId ?? '';
-    const myTx = myShareTxId ? transactions.find((tx) => tx.id === myShareTxId) : undefined;
+    const myRows = myShareRows(group.splits, transactions);
+    const paidWith = splitPayments(group.splits, myRows);
+    const several = splitPaidWithSeveral(group.splits, myRows);
+    setSplitPayRows(several ? paymentRows(paidWith, generateId) : null);
     setSplitExpenseForm({
       description: group.billName,
       total: '',
       date: group.date,
       account: group.splits[0]?.account ?? '',
       category: group.splits[0]?.category ?? 'Food',
-      includeMe: !!myTx,
-      myShare: myTx ? String(myTx.amount) : '',
+      includeMe: myRows.length > 0,
+      myShare: myRows.length ? String(roundCents(myRows.reduce((s, x) => s + x.amount, 0))) : '',
     });
-    setSplitParticipants(
-      group.splits.map((s) => ({ key: s.id, contactId: s.contactId, amount: String(s.amount), newName: '' })),
-    );
+    // A share that came from two accounts is two records, but one person.
+    const rows: SplitParticipant[] = [];
+    for (const s of group.splits) {
+      const same = several ? rows.find((r) => r.contactId === s.contactId) : undefined;
+      if (same) same.amount = String(roundCents(Number(same.amount) + s.amount));
+      else rows.push({ key: s.id, contactId: s.contactId, amount: String(s.amount), newName: '' });
+    }
+    setSplitParticipants(rows);
   }
   function cancelEditGroup() {
     setEditingGroupKey(null);
     setEditingGroupSplits([]);
     setSplitExpenseForm(EMPTY_SPLIT_EXPENSE);
+    setSplitPayRows(null);
     setSplitParticipants([emptyParticipant()]);
   }
   // Saves a whole-group edit by reconciling the resolved participant shares against
@@ -1518,13 +1514,14 @@ export default function TransactionsPage() {
 
     setSavingEditGroup(true);
     const { date, account, category } = splitExpenseForm;
-    const myShareTxId = originals.find((o) => o.myShareTxId)?.myShareTxId;
+    const myRows = myShareRows(originals, transactions);
+    const payments = splitPayRows ? resolvePayments(total, splitPayRows).parts : splitPaidWithSeveral(originals, myRows) ? [{ account, amount: total }] : undefined;
     try {
       const requests = planSplitGroupEdit({
         originals,
         members: resolved.map((r) => ({ contactId: r.contact.id, name: r.contact.name, amount: r.amount })),
         description, date, account, category, myShare,
-        myTx: myShareTxId ? transactions.find((tx) => tx.id === myShareTxId) : undefined,
+        myRows, payments,
         frontedDescription: (name) => t('bills.txFronted', { name, bill: description }),
       });
       // Sequentially: each fronted transfer moves the same account balance server-side.
@@ -1535,7 +1532,8 @@ export default function TransactionsPage() {
       await load();
       cancelEditGroup();
       toast(t('bills.toastSplitUpdated'), 'success');
-    } catch {
+    } catch (e) {
+      if (e instanceof PaidBackError) { toast(t('payment.paidBack', { name: e.person }), 'error'); return; }
       toast(t('bills.toastFailedSplit'), 'error');
       await load();
     } finally {
@@ -1556,6 +1554,7 @@ export default function TransactionsPage() {
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">{split.contactName}</p>
+            {split.account && splits.some((s) => s.id !== split.id && s.billId === split.billId && s.date === split.date && s.contactId === split.contactId && s.account !== split.account) && <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">{t('payment.fromAccount', { account: accountName(split.account) })}</p>}
             {partial && <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">{t('bills.splitPaidOf', { paid: formatCurrency(split.repaidAmount), total: formatCurrency(split.amount) })}</p>}
           </div>
           <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 shrink-0">{formatCurrency(remaining)}</span>
@@ -1631,6 +1630,7 @@ export default function TransactionsPage() {
   const seMyShare = seComputed.myShare;
   const seOver = seComputed.over;
   const seTotal = seComputed.total;
+  const sePayIssue = splitPayRows ? resolvePayments(seTotal, splitPayRows).issue : null;
 
   // The split-an-expense form, reused for both creating a new split and editing an
   // existing group in place. The only differences in edit mode (editingGroupKey set):
@@ -1644,8 +1644,10 @@ export default function TransactionsPage() {
         <FormFill
           key={editingGroupKey ?? 'new'} kind="people_split" editing={editing} accounts={accounts}
           values={{ description: splitExpenseForm.description, total: splitExpenseForm.total, date: splitExpenseForm.date, account: splitExpenseForm.account, category: splitExpenseForm.category, includeMe: splitExpenseForm.includeMe ? 'yes' : 'no', myShare: splitExpenseForm.myShare }}
-          onFill={({ includeMe, ...patch }, { people }) => {
+          onFill={({ includeMe, ...patch }, { people, values, payments: read }) => {
             if (patch.category) setCategoryPicked(true);
+            if (values.account) setSplitPayRows(null);
+            else if (read) setSplitPayRows(read.map((p) => newPaymentRow(generateId(), p.account, p.amount)));
             setSplitExpenseForm((f) => ({ ...f, ...patch, ...(includeMe ? { includeMe: includeMe === 'yes' } : {}) }));
             setSplitParticipants((rows) => mergePeople(rows, people, editing, generateId));
           }}
@@ -1655,7 +1657,7 @@ export default function TransactionsPage() {
         {!editing && (
           <PastHint
             description={splitExpenseForm.description} type="expense" transactions={transactions} categories={expenseCategories} accounts={accounts}
-            free={[...(categoryPicked && splitExpenseForm.category ? [] : ['category' as const]), ...(splitExpenseForm.account ? [] : ['account' as const])]}
+            free={[...(categoryPicked && splitExpenseForm.category ? [] : ['category' as const]), ...(splitExpenseForm.account || splitPayRows ? [] : ['account' as const])]}
             onUse={(u) => { setSplitExpenseForm((f) => ({ ...f, ...u })); setCategoryPicked(true); }}
           />
         )}
@@ -1671,8 +1673,13 @@ export default function TransactionsPage() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Select label={t('common.category')} value={splitExpenseForm.category} options={orBlank(splitExpenseForm.category, expenseCategories.map((c) => ({ value: c, label: c })), t('common.selectPlaceholder'))} onChange={(e) => { setSplitExpenseForm((f) => ({ ...f, category: e.target.value })); setCategoryPicked(true); }} />
-          <Select label={t('bills.payFromOptional')} value={splitExpenseForm.account} options={[{ value: '', label: t('loans.noAccount') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }))]} onChange={(e) => setSplitExpenseForm((f) => ({ ...f, account: e.target.value }))} />
+          {!splitPayRows && <Select label={t('bills.payFromOptional')} value={splitExpenseForm.account} options={[{ value: '', label: t('loans.noAccount') }, ...accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }))]} onChange={(e) => setSplitExpenseForm((f) => ({ ...f, account: e.target.value }))} />}
         </div>
+        <PaymentSplit
+          rows={splitPayRows} total={seTotal} account={splitExpenseForm.account}
+          accounts={accounts.filter((a) => a.type !== 'pool').map((a) => ({ value: a.id, label: a.name }))}
+          onChange={(rows, account) => { setSplitPayRows(rows); if (account !== undefined) setSplitExpenseForm((f) => ({ ...f, account })); }}
+        />
 
         {/* Participants */}
         <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-3">
@@ -1733,11 +1740,11 @@ export default function TransactionsPage() {
         <div className="flex gap-3 pt-1">
           <Button variant="secondary" className="flex-1" onClick={editing ? cancelEditGroup : () => setShowSplitExpense(false)}>{t('common.cancel')}</Button>
           {editing ? (
-            <Button className="flex-1" onClick={handleSaveEditGroup} disabled={savingEditGroup || !splitExpenseForm.description.trim() || !splitExpenseForm.category || seTotal <= 0 || seOver || hasUnadded(splitParticipants)}>
+            <Button className="flex-1" onClick={handleSaveEditGroup} disabled={savingEditGroup || !splitExpenseForm.description.trim() || !splitExpenseForm.category || seTotal <= 0 || seOver || !!sePayIssue || hasUnadded(splitParticipants)}>
               {savingEditGroup ? t('common.saving') : t('common.save')}
             </Button>
           ) : (
-            <Button className="flex-1" onClick={handleSaveSplitExpense} disabled={savingSplitExpense || !splitExpenseForm.description.trim() || !splitExpenseForm.category || seTotal <= 0 || seOver || hasUnadded(splitParticipants)}>
+            <Button className="flex-1" onClick={handleSaveSplitExpense} disabled={savingSplitExpense || !splitExpenseForm.description.trim() || !splitExpenseForm.category || seTotal <= 0 || seOver || !!sePayIssue || hasUnadded(splitParticipants)}>
               {savingSplitExpense ? t('common.saving') : t('bills.recordSplit')}
             </Button>
           )}
@@ -2088,8 +2095,9 @@ export default function TransactionsPage() {
                     accountName={accountName}
                     expanded={expandedTxSplits.has(item.group.splitGroupId)}
                     onToggle={() => toggleTxSplitExpand(item.group.splitGroupId)}
-                    onEdit={severalGroups.has(item.group.splitGroupId) ? (isPaymentSplit(item.group.transactions) ? () => openEdit(item.group.transactions[0]) : undefined) : () => openEditCatSplit(item.group)}
-                    onDelete={isTabGroup(item.group.splitGroupId) ? undefined : () => handleDeleteSplitGroup(item.group)}
+                    managed={item.group.transactions.some((x) => managedTxIds.has(x.id))}
+                    onEdit={severalGroups.has(item.group.splitGroupId) ? (isPaymentSplit(item.group.transactions) && !managedTxIds.has(item.group.transactions[0].id) ? () => openEdit(item.group.transactions[0]) : undefined) : () => openEditCatSplit(item.group)}
+                    onDelete={isTabGroup(item.group.splitGroupId) || item.group.transactions.some((x) => managedTxIds.has(x.id)) ? undefined : () => handleDeleteSplitGroup(item.group)}
                   />
                 ) : (
                   <SwipeableRow
@@ -2941,8 +2949,10 @@ function SwipeableRow({ tx, accountName, onEdit, onDelete, managed, partOf, onSp
 // accounts: shows the merchant + combined total with a count badge; expands to list
 // each category (or account). Edit re-opens the
 // split editor; swipe (or the implicit group delete) removes every row at once.
-function SplitGroupRow({ group, accountName, expanded, onToggle, onEdit, onDelete }: {
+function SplitGroupRow({ group, managed, accountName, expanded, onToggle, onEdit, onDelete }: {
   group: SplitGroupView;
+  /** The user's own share of a split with people: changed there. */
+  managed: boolean;
   accountName: (id: string) => string;
   expanded: boolean;
   onToggle: () => void;
@@ -2998,6 +3008,7 @@ function SplitGroupRow({ group, accountName, expanded, onToggle, onEdit, onDelet
               </div>
             ))}
             {isTabGroup(group.splitGroupId) && <p className="pl-14 pr-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">{t('payment.tabLocked')}</p>}
+            {managed && <p className="pl-14 pr-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">{t('payment.splitLocked')}</p>}
             {!paid && group.transactions.map((g) => (
               <div key={g.id} className="flex items-center justify-between gap-3 pl-14 pr-1">
                 <div className="flex items-center gap-2 min-w-0">

@@ -13,7 +13,7 @@ import { FormFill, orBlank } from '@/components/FormFill';
 import { Suggestions } from '@/components/Suggestions';
 import { useSuggestionDismissals } from '@/hooks/useSuggestionDismissals';
 import { PaymentSplit } from '@/components/PaymentSplit';
-import { buildPaymentTxs, payRowsWith, resolvePayments, spreadPayments, type PaymentRow } from '@/lib/paymentSplit';
+import { buildPaymentTxs, payRowsWith, resolvePayments, payShares, type PaymentRow } from '@/lib/paymentSplit';
 import { findPaidBills } from '@/lib/suggestions';
 import { hasUnadded, mergePeople } from '@/lib/formFill';
 import { SwipeToDelete } from '@/components/ui/SwipeToDelete';
@@ -581,12 +581,12 @@ export default function BillsPage() {
     // bundled with the split so the balance moves atomically; with no account it
     // stays a note-only receivable. All splits share the payBill.id + date so
     // they collapse into one group (see groupSplits).
-    // Paid with several accounts: the first ones cover the user's own share, the rest the
-    // other people's. A share that two accounts paid for becomes two records, so each
+    // Paid with several accounts: each person's share comes from one account when it fits,
+    // the user's own share from what is left. A share that two accounts paid for becomes two records, so each
     // payback goes to the account it came from.
     const newSplits: { split: Split; tx: Transaction | null }[] = [];
     const sharers = billParticipants(payBill).filter((p) => p.amount > 0 && contacts.some((c) => c.id === p.contactId));
-    const [mine, ...theirs] = spreadPayments([tx.amount, ...sharers.map((p) => p.amount)], paid?.parts ?? []);
+    const { mine, others: theirs } = payShares(tx.amount, sharers.map((p) => p.amount), paid?.parts ?? []);
     for (const part of sharers.flatMap((p, i) => (paid ? theirs[i].map((x) => ({ ...p, ...x })) : [{ ...p, account: payForm.account }]))) {
       const contact = contacts.find((c) => c.id === part.contactId)!;
       const frontedTx = part.account

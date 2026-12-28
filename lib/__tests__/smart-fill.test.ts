@@ -480,6 +480,16 @@ describe('Smart Fill — one purchase paid with several accounts', () => {
     expect(codes(netflix)).toContain('onePayment');
   });
 
+  it('works for an expense split with people', async () => {
+    const [item] = await fill('dinner 60 with Lan half cash half chase', paying([pay('cash', '', 'half'), pay('chase', '', 'half')], { kind: 'split', shares: [{ name: 'Lan', amount: '' }] } as never));
+    expect(codes(item)).not.toContain('onePayment');
+    expect(card(item).lines.join('\n')).toContain('Wallet $30.00 + Chase');
+    await save(item);
+    const balance = Object.fromEntries((await m.sheets.getAccounts('mock', SID)).map((a) => [a.id, a.balance]));
+    expect(balance.wal).toBe(170);
+    expect((await m.sheets.getSplits('mock', SID)).filter((s) => s.billName === 'dinner').map((s) => s.amount)).toEqual([30]);
+  });
+
   it('a bill in a group tab\'s form', async () => {
     const said = { is_bill: true, total: '60', description: 'boat', account: '', category: 'Food', date: '', final_parts: false, tax_rate: '', tax_amount: '', tax_mentioned: false, tax_included: false, tip_amount: '', tip_percent: '', discount: '', fees: '', items: [], payments: [pay('cash', '20'), pay('amex', '', 'rest')] };
     ai.create.mockResolvedValue({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(said) }] });

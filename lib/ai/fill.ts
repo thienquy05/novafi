@@ -276,7 +276,7 @@ export function readAnswer(answer: unknown, note: string, hasPhoto: boolean): Re
       if (draft.date && !note.includes(draft.date)) notes.push({ code: 'date', params: { date: draft.date } });
     }
     draft.amount ||= paymentTotal(draft.payments);
-    if (draft.payments.length && draft.kind !== 'expense' && draft.kind !== 'tab_spend') {
+    if (draft.payments.length && !['expense', 'tab_spend', 'split'].includes(draft.kind)) {
       draft.payments = [];
       notes.push({ code: 'onePayment' });
     }
@@ -474,11 +474,11 @@ function split(m: Matcher, d: FillDraft): Planned {
     const parts = splitCents(left, blanks);
     shares = shares.map((x) => x ?? parts.shift() ?? 0);
   }
-  d.account = account(m, d.account, 'account').id;
+  const paid = payWith(m, d, d.amount ? Number(d.amount) : roundCents(Number(mine?.amount || 0) + shares.reduce<number>((t, x) => t + (x ?? 0), 0)));
   return {
     tool: 'split_expense',
     input: {
-      description: d.description, account: d.account, category: setCategory(m, d, 'expense'), date: d.date,
+      description: d.description, ...paid, category: setCategory(m, d, 'expense'), date: d.date,
       ...(d.amount ? { total: Number(d.amount) } : { my_share: Number(mine?.amount || 0) }),
       people: others.map((s, i) => ({ name: s.name, ...(shares[i] == null ? {} : { amount: shares[i] }) })),
       new_people: d.newPeople.length > 0, // every unknown name was asked about above
@@ -487,12 +487,12 @@ function split(m: Matcher, d: FillDraft): Planned {
 }
 
 /** Who paid: `account`, or `payments` when several did. */
-function payWith(m: Matcher, d: FillDraft): Record<string, unknown> {
+function payWith(m: Matcher, d: FillDraft, total = Number(d.amount)): Record<string, unknown> {
   if (d.payments.length < 2) {
     d.account = account(m, d.account, 'account').id;
     return { account: d.account };
   }
-  const payments = formPayments(m, d.payments, Number(d.amount), (ask) => { throw new Ask(ask); });
+  const payments = formPayments(m, d.payments, total, (ask) => { throw new Ask(ask); });
   d.payments = d.payments.map((p, i) => ({ ...p, account: payments[i].account }));
   return { payments: payments.map((p) => ({ account: p.account, ...(p.amount ? { amount: Number(p.amount) } : {}) })) };
 }

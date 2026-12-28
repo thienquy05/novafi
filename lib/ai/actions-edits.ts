@@ -5,7 +5,7 @@ import {
   planSpendEdit, planSpendRemoval, spendOtherShares, spendPayments, spendReimbursements, totalContribution, type FundingSpend,
 } from '@/lib/funding';
 import { paymentGroupOf, samePayments } from '@/lib/paymentSplit';
-import { isOneOffSplit, planSplitGroupEdit, resolveSplit } from '@/lib/splits';
+import { PaidBackError, isOneOffSplit, myShareRows, planSplitGroupEdit, resolveSplit, splitPayments, type SplitGroupRequest } from '@/lib/splits';
 import { formatCurrency, generateId } from '@/lib/utils';
 import { t } from '@/lib/i18n';
 import { fold, nameMatches } from '@/lib/ai/tools';
@@ -420,13 +420,21 @@ function editSplit(c: Ctx, i: Record<string, unknown>): Draft {
   const group = splitGroupOf(c.env.splits, picked);
   const first = group[0];
   const oneOff = isOneOffSplit(first);
-  const myTx = c.env.data.transactions.find((x) => x.id === myShareIdOf(group));
-  const oldMine = myTx?.amount ?? 0;
+  const myRows = oneOff ? myShareRows(group, c.env.data.transactions) : [];
+  const [myTx] = myRows;
+  const oldMine = sum(myRows.map((x) => x.amount));
   const oldCategory = myTx?.category ?? first.category;
 
   const nowName = new Map(c.env.contacts.map((x) => [x.id, x.name]));
   const who = (s: Split) => nowName.get(s.contactId) || s.contactName;
-  const amounts = new Map(group.map((s) => [s.id, s.amount]));
+  // Someone whose share came from two accounts has two records: here they are one person.
+  const people = [...new Set(group.map((s) => s.contactId || s.id))].map((key) => {
+    const records = group.filter((s) => (s.contactId || s.id) === key);
+    return { ...records[0], amount: sum(records.map((s) => s.amount)), repaidAmount: sum(records.map((s) => s.repaidAmount || 0)), settled: records.some((s) => s.settled), settleTxId: records.find((s) => s.settleTxId)?.settleTxId };
+  });
+  const oldPaid = splitPayments(group, myRows);
+  const several = oldPaid.length > 1 && oldPaid.every((x) => x.account);
+  const amounts = new Map(people.map((s) => [s.id, s.amount]));
   let mine = oldMine;
   const named = new Set<string>();
   for (const x of Array.isArray(i.shares) ? (i.shares as Record<string, unknown>[]) : []) {
@@ -437,9 +445,9 @@ function editSplit(c: Ctx, i: Record<string, unknown>): Draft {
       mine = value;
       continue;
     }
-    const exact = group.filter((s) => fold(who(s)) === fold(name) || fold(s.contactName) === fold(name));
-    const hits = exact.length ? exact : group.filter((s) => nameMatches(who(s), name));
-    if (hits.length !== 1) throw new PlanError(`${hits.length ? 'several people match' : 'nobody on this split matches'} "${name}" (new people: add another split with split_expense)`, group.map(who));
+    const exact = people.filter((s) => fold(who(s)) === fold(name) || fold(s.contactName) === fold(name));
+    const hits = exact.length ? exact : people.filter((s) => nameMatches(who(s), name));
+    if (hits.length !== 1) throw new PlanError(`${hits.length ? 'several people match' : 'nobody on this split matches'} "${name}" (new people: add another split with split_expense)`, people.map(who));
     if (!exact.length) c.flags.loose = true;
     const [s] = hits;
     if (named.has(s.id)) throw new PlanError(`${who(s)} is listed twice`);
@@ -448,48 +456,57 @@ function editSplit(c: Ctx, i: Record<string, unknown>): Draft {
     if (value === 0 && ((s.repaidAmount || 0) > 0 || s.settled)) throw new PlanError(`${who(s)} already paid something back for this, so they can't be taken off it`);
     amounts.set(s.id, value);
   }
-  const members = group.filter((s) => (amounts.get(s.id) ?? 0) > 0);
+  const members = people.filter((s) => (amounts.get(s.id) ?? 0) > 0);
   if (!members.length) throw new PlanError('at least one other person must keep a share; to drop the whole split use delete_record owed_item');
 
   const category = has(i.category) ? requiredCategory(c, i.category) : oldCategory;
   const description = str(i.description, 100) || first.billName;
   const date = has(i.date) ? dayOf(i.date, 'date') : first.date;
   const total = (m: number, xs: Iterable<number>) => sum([m, ...xs]);
-  const oldTotal = total(oldMine, group.map((s) => s.amount));
+  const oldTotal = total(oldMine, people.map((s) => s.amount));
   const newTotal = total(mine, amounts.values());
 
-  const lines = [c.tr('nova.lineSplitNow', { desc: first.billName, amount: c.money(oldTotal), n: group.length + (oldMine > 0 ? 1 : 0), date: first.date, category: oldCategory || '—' })];
+  const lines = [c.tr('nova.lineSplitNow', { desc: first.billName, amount: c.money(oldTotal), n: people.length + (oldMine > 0 ? 1 : 0), date: first.date, category: oldCategory || '—' })];
   const relabel = has(i.category) && (oldCategory !== category || group.some((s) => s.category !== category));
   if (relabel) lines.push(change(c, 'category', oldCategory, category));
   const onlyLabel = relabel && lines.length === 2;
   if (description !== first.billName) lines.push(change(c, 'description', first.billName, description));
   if (date !== first.date) lines.push(change(c, 'date', first.date, date));
-  if (myTx && myTx.account !== first.account) lines.push(change(c, 'account', c.acct(myTx.account), c.acct(first.account)));
-  const accountLines = myTx && myTx.account !== first.account ? 1 : 0;
+  // An own row someone moved to another account comes back to the split's, unless several really paid.
+  const accountLines = !several && myTx && myTx.account !== first.account ? 1 : 0;
+  if (accountLines) lines.push(change(c, 'account', c.acct(myTx.account), c.acct(first.account)));
   if (mine !== oldMine) lines.push(c.tr('nova.lineShare', { name: c.tr('funding.me'), from: c.money(oldMine), to: c.money(mine) }));
-  for (const s of group) {
+  for (const s of people) {
     const next = amounts.get(s.id) ?? 0;
     if (next === s.amount) continue;
     lines.push(next > 0 ? c.tr('nova.lineShare', { name: who(s), from: c.money(s.amount), to: c.money(next) }) : c.tr('nova.lineOffSplit', { name: who(s), amount: c.money(s.amount) }));
     if (next > 0 && (s.repaidAmount || 0) > next) lines.push(c.tr('nova.linePaidMore', { name: who(s), paid: c.money(s.repaidAmount), share: c.money(next) }));
   }
   if (newTotal !== oldTotal) lines.push(change(c, 'amount', c.money(oldTotal), c.money(newTotal)));
+  const paid = several ? scalePayments(oldPaid, newTotal) : null;
+  if (paid && newTotal !== oldTotal) lines.push(change(c, 'account', paidText(c, oldPaid), paidText(c, paid)));
   if (lines.length === 1 + accountLines) throw new PlanError('nothing to change');
 
   const title = c.tr('nova.titleEditSplit', { desc: first.billName });
-  const guard = { group, myTx: myTx ?? null };
+  const guard = { group, myRows };
   const billNote = oneOff ? [] : [c.tr('nova.lineBillPartSeparate')];
   if (onlyLabel && lines.length === 2 + accountLines) {
     const labels = group.filter((s) => s.category !== category).map((s) => ({ id: s.id, from: s.category, to: category }));
-    const own = myTx && myTx.category !== category ? [{ id: myTx.id, from: myTx.category, to: category }] : [];
+    const own = myRows.filter((x) => x.category !== category).map((x) => ({ id: x.id, from: x.category, to: category }));
     return { title, lines: [...lines.slice(0, 2), ...billNote, c.tr('nova.lineCategoryOnly')], risky: true, request: recategorize(own, labels), guard };
   }
-  const requests = planSplitGroupEdit({
-    originals: group,
-    members: members.map((s) => ({ contactId: s.contactId, name: s.contactName, amount: amounts.get(s.id)! })),
-    description, date, account: first.account, category, myShare: mine, myTx,
-    frontedDescription: (name) => t('bills.txFronted', c.env.lang, { name, bill: description }),
-  });
+  let requests: SplitGroupRequest[];
+  try {
+    requests = planSplitGroupEdit({
+      originals: group,
+      members: members.map((s) => ({ contactId: s.contactId, name: s.contactName, amount: amounts.get(s.id)! })),
+      description, date, account: first.account, category, myShare: mine, myRows, payments: paid ?? undefined,
+      frontedDescription: (name) => t('bills.txFronted', c.env.lang, { name, bill: description }),
+    });
+  } catch (e) {
+    if (e instanceof PaidBackError) throw new PlanError(`${e.person} already paid part of this back, so it can't be moved between the accounts that paid; change it on the Transactions page`);
+    throw e;
+  }
   return { title, lines: [...lines, ...billNote], risky: true, requests, guard };
 }
 

@@ -176,8 +176,9 @@ export function readForm(answer: unknown, note: string, hasPhoto: boolean, r: Fo
   let payments: FormFill['payments'];
   if (paid.payments.length && (values.type || r.current.type || 'expense') === 'expense') {
     const sum = paymentTotal(paid.payments);
-    if (sum && !values.amount) { values.amount = sum; missing.delete('amount'); }
-    payments = formPayments(m, paid.payments, Number(values.amount ?? 0), (ask) => { if (ask.said) extra.push({ code: 'account', params: { said: ask.said } }); });
+    const whole = spec.fields.total ? 'total' : 'amount';
+    if (sum && !values[whole]) { values[whole] = sum; missing.delete(whole); }
+    payments = formPayments(m, paid.payments, Number(values[whole] ?? 0), (ask) => { if (ask.said) extra.push({ code: 'account', params: { said: ask.said } }); });
   } else if (paid.payments.length) {
     extra.push({ code: 'onePayment' });
     if (!r.editing) missing.add('account');

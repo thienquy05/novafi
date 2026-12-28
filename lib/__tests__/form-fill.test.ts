@@ -268,4 +268,11 @@ describe('a transaction paid with several accounts', () => {
     expect(f.payments).toBeUndefined();
     expect(codes(f)).toContain('onePayment');
   });
+
+  it('works for an expense split with people, adding up the total when it isn\'t said', async () => {
+    const f = await read('people_split', 'dinner with Lan and me, food, 20 chase checking 35 ally', { description: 'dinner', category: 'Food', includeMe: 'yes', people: [who('Lan')], payments: [{ account: 'chase checking', amount: '20', part: '' }, { account: 'ally', amount: '35', part: '' }] });
+    expect(f.payments).toEqual([{ account: 'chk', amount: '20' }, { account: 'sav', amount: '35' }]);
+    expect(f.values.total).toBe('55');
+    expect(f.people).toHaveLength(1);
+  });
 });

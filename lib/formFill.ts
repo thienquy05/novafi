@@ -82,6 +82,7 @@ export const FORMS: Record<FormKind, FormSpec> = {
       myShare: { type: 'money', zero: true, ai: 'The user\'s own part, only when stated.' },
     },
     people: 'The OTHER people who share it (never the user).',
+    payments: true,
   },
   loan: {
     about: 'money lent to or borrowed from someone',

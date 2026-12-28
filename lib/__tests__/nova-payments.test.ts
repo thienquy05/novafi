@@ -187,9 +187,9 @@ describe('pay_bill', () => {
   it('on a shared bill the accounts pay the whole of it, and each payback goes where the money came from', () => {
     const shared = bill({ splitParticipants: [{ contactId: 'c1', amount: 40 }] });
     const p = plan('pay_bill', { bill: 'Rent', payments: [{ account: 'Wallet', amount: 80 }, { account: 'Checking', amount: 20 }] }, makeEnv({}, [], [shared]));
-    expect(paid(txOf(p))).toEqual([['cash', 60], ['cash', 20], ['chk', 20]]);
+    expect(paid(txOf(p))).toEqual([['cash', 40], ['chk', 20], ['cash', 40]]);
     const splits = p.requests.filter((r) => r.path === '/api/splits').map((r) => (r.body as { split: Split }).split);
-    expect(splits.map((s) => [s.contactName, s.amount, s.account])).toEqual([['Lan', 20, 'cash'], ['Lan', 20, 'chk']]);
+    expect(splits.map((s) => [s.contactName, s.amount, s.account])).toEqual([['Lan', 40, 'cash']]);
     expect(fails('pay_bill', { bill: 'Rent', payments: [{ account: 'Wallet', amount: 30 }, { account: 'Checking', amount: 30 }] }, makeEnv({}, [], [shared]))).toMatch(/\$60\.00 but \$100\.00/);
   });
 
@@ -204,5 +204,40 @@ describe('pay_bill', () => {
     const plain = rows.find((x) => x.type === 'expense')!;
     expect(fails('edit_transaction', { id: plain.id, amount: 1 }, after)).toMatch(/loan payment/);
     expect(plan('delete_transaction', { id: plain.id }, after).request.body).toEqual({ groupId: plain.splitGroupId });
+  });
+});
+
+describe('split_expense', () => {
+  const shared = (env = makeEnv({}, [])) => plan('split_expense', { description: 'Hotpot', total: 60, people: [{ name: 'Lan', amount: 25 }], category: 'Food', date: '2026-11-13', payments: [{ account: 'Wallet', amount: 20 }, { account: 'Sapphire', amount: 40 }] }, env);
+  /** The records the plan would leave behind. */
+  const saved = () => {
+    const p = shared();
+    const bodies = p.requests.map((r) => r.body as { splits?: Transaction[]; split?: Split; tx?: Transaction });
+    return makeEnv({ splits: bodies.flatMap((b) => (b.split ? [b.split] : [])) }, bodies.flatMap((b) => b.splits ?? (b.tx ? [b.tx] : [])));
+  };
+
+  it('each account pays its part; Lan owes one amount, from one account', () => {
+    const p = shared();
+    expect(p.lines.join('\n')).toContain('Wallet $20.00 + Sapphire $40.00');
+    const env = saved();
+    expect(env.splits.map((s) => [s.contactName, s.amount, s.account])).toEqual([['Lan', 25, 'card']]);
+    expect(paid(env.data.transactions.filter((x) => x.type === 'expense'))).toEqual([['cash', 20], ['card', 15]]);
+    expect(fails('split_expense', { description: 'x', total: 60, people: [{ name: 'Lan' }], payments: [{ account: 'Wallet', amount: 20 }, { account: 'Sapphire', amount: 20 }] })).toMatch(/\$40\.00 but \$60\.00/);
+  });
+
+  it('every row of the user\'s own share is changed through the split', () => {
+    const env = saved();
+    for (const x of env.data.transactions) {
+      expect(fails('edit_transaction', { id: x.id, amount: 1 }, env)).toContain('edit_split');
+      expect(fails('delete_transaction', { id: x.id }, env)).not.toBe('');
+    }
+  });
+
+  it('edit_split changes a share or the category and keeps both accounts', () => {
+    const env = saved();
+    const p = plan('edit_split', { split_id: env.splits[0].id, shares: [{ name: 'me', amount: 65 }] }, env);
+    expect(p.lines.join('\n')).toContain('Wallet $20.00 + Sapphire $40.00 → Wallet $30.00 + Sapphire $60.00');
+    const label = plan('edit_split', { split_id: env.splits[0].id, category: 'Entertainment' }, env);
+    expect(JSON.stringify(label.request.body).match(/"from":"Food"/g)).toHaveLength(3); // both own rows and Lan's record
   });
 });

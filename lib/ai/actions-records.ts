@@ -4,8 +4,8 @@ import { billOthersShare, billParticipants, defaultBillPaymentAmount, roundCents
 import { calcPaycheckTax } from '@/lib/tax';
 import { buildLoanPaymentTxs } from '@/lib/loanPayments';
 import { buildLoanTx } from '@/lib/loans';
-import { buildPaymentTxs, payRowsWith, spreadPayments } from '@/lib/paymentSplit';
-import { buildSplitTx, newOneOffGroupId, resolveSplit, splitRemaining } from '@/lib/splits';
+import { buildPaymentTxs, payRowsWith, payShares } from '@/lib/paymentSplit';
+import { buildSplitTx, planSplitExpense, resolveSplit, splitRemaining } from '@/lib/splits';
 import { formatCurrency, generateId } from '@/lib/utils';
 import { fold, nameMatches } from '@/lib/ai/tools';
 import { CONFIRM_FIRST,
@@ -73,6 +73,7 @@ export const RECORD_TOOLS = [
         my_share: { type: 'number', description: 'Only without total: the user\'s own part.' },
         new_people: { type: 'boolean', description: 'true to add unknown names to the people list.' },
         account: ACCOUNT('Account it was paid with. Omit for note-only (no balance changes)'),
+        payments: { ...PAYMENTS, description: `${PAYMENTS.description} Here they add up to the WHOLE bill: the user's part plus everyone else's.` },
         category: { type: 'string' },
         date: DATE,
       },
@@ -374,31 +375,20 @@ function splitExpense(c: Ctx, i: Record<string, unknown>): Draft {
   if (!(total > 0)) throw new PlanError('the total must be more than 0');
   const resolved = people.map((p, idx) => ({ ...p, amount: roundCents(shares[idx]) })).filter((p) => p.amount > 0);
   if (!resolved.length) throw new PlanError('nobody else has a share to pay back');
-  const account = has(i.account) ? accountOf(c, i.account) : null;
+  const payments = paymentsIn(c, i.payments, total) ?? [{ account: has(i.account) ? accountOf(c, i.account).id : '', amount: total }];
   const category = categoryOf(c.env, 'expense', i.category);
   const date = dateOf(i.date, c.env);
 
   const requests: ActionRequest[] = people.flatMap((p) => (p.create ? [p.create] : []));
   const lines = [c.tr('nova.lineSplitTotal', { amount: c.money(total), n: resolved.length + (includeMe ? 1 : 0) })];
-  let myShareTxId = '';
-  if (myShare > 0) {
-    const tx: Transaction = { id: generateId(), date, description, amount: myShare, type: 'expense', category, account: account?.id ?? '', createdAt: new Date().toISOString() };
-    myShareTxId = tx.id;
-    requests.push(post('/api/transactions', tx));
-    lines.push(c.tr('nova.lineMyShare', { amount: c.money(myShare), category }));
-  }
-  const groupId = newOneOffGroupId();
-  for (const p of resolved) {
-    const fronted = account ? buildSplitTx('cashOut', p.amount, account.id, t('bills.txFronted', c.env.lang, { name: p.contact.name, bill: description }), date) : null;
-    const split: Split = {
-      id: generateId(), billId: groupId, billName: description, contactId: p.contact.id, contactName: p.contact.name, amount: p.amount,
-      category, account: account?.id ?? '', date, settled: false, settledDate: '', repaidAmount: 0, repaymentTxIds: [],
-      frontedTxId: fronted?.id ?? '', settleTxId: '', myShareTxId,
-    };
-    requests.push(post('/api/splits', fronted ? { split, tx: fronted } : split));
-    lines.push(c.tr(p.create ? 'nova.lineOwesNew' : 'nova.lineOwes', { name: p.contact.name, amount: c.money(p.amount) }));
-  }
-  lines.push(c.tr('nova.linePaidWith', { account: account?.name ?? c.tr('nova.noAccount'), date }));
+  if (myShare > 0) lines.push(c.tr('nova.lineMyShare', { amount: c.money(myShare), category }));
+  for (const p of resolved) lines.push(c.tr(p.create ? 'nova.lineOwesNew' : 'nova.lineOwes', { name: p.contact.name, amount: c.money(p.amount) }));
+  requests.push(...planSplitExpense({
+    description, date, category, myShare, payments,
+    people: resolved.map((p) => ({ contactId: p.contact.id, name: p.contact.name, amount: p.amount })),
+    frontedDescription: (name) => t('bills.txFronted', c.env.lang, { name, bill: description }),
+  }).requests);
+  lines.push(c.tr('nova.linePaidWith', { account: payments[0].account ? paidText(c, payments) : c.tr('nova.noAccount'), date }));
   return { title: c.tr('nova.titleSplitExpense', { desc: description }), lines, risky: true, requests };
 }
 
@@ -477,14 +467,14 @@ function payBill(c: Ctx, i: Record<string, unknown>): Draft {
     // The loan rows already take the whole amount out of the account, so shares are note-only receivables.
     for (const p of people) requests.push(post('/api/splits', receivable(p.contact, p.amount, from.id, '')));
   } else {
-    // The accounts pay the whole bill: the user's own part first, then the other people's.
+    // The accounts pay the whole bill: the user's own part and the other people's.
     const whole = roundCents(amount + people.reduce((s, p) => s + p.amount, 0));
     const several = paymentsIn(c, i.payments, whole);
     const account = several ? c.env.data.accounts.find((a) => a.id === several[0].account) : has(i.account) ? accountOf(c, i.account) : c.env.data.accounts.find((a) => a.id === bill.account);
     if (!account) throw new PlanError('which account pays this bill?', spendable(c));
     const tx: Transaction = { id: generateId(), date, description: bill.name, amount, type: 'expense', category: bill.category, account: account.id, createdAt: new Date().toISOString() };
     lines.push(c.tr('nova.linePayBill', { amount: c.money(several ? whole : amount), account: several ? paidText(c, several) : account.name, category: bill.category, date }));
-    const [mine, ...theirs] = spreadPayments([amount, ...people.map((p) => p.amount)], several ?? [{ account: account.id, amount: whole }]);
+    const { mine, others: theirs } = payShares(amount, people.map((p) => p.amount), several ?? [{ account: account.id, amount: whole }]);
     requests.push(post('/api/transactions', mine.length > 1 ? { splits: buildPaymentTxs(tx, mine, generateId(), generateId) } : { ...tx, account: mine[0].account }), post('/api/bills', updated));
     // The expense is only the user's share; each other share is fronted out of the same account.
     // A share two accounts paid for becomes two records, so each payback goes to the account it came from.
